@@ -1,0 +1,92 @@
+---
+title: "1.3. Примеры стратегий"
+description: "Готовые стратегии для редактора ZipLime и проверка результатов по акциям и фьючерсам"
+---
+
+Выберите один пример и вставьте его целиком в редактор [«Бэктестинга»](https://ziplime.finam.ru/strategies/backtest). Оба примера ниже используют дневные бары `SBER@MISX` и `GAZP@MISX`.
+
+| Пример | Какие методы использует |
+| --- | --- |
+| [Перенос позиции по Si](/language/strategy-language/futures-example) | `continuous_future`, `current_contract`, `order_target` |
+| [Разница цен двух поставок](/language/strategy-language/continuous-futures#active) | `current_chain`, `current` |
+| [Открытый интерес по корню](/language/strategy-language/futures-open-interest#example) | `history` с `algopack://fo/futoi` |
+| [Сравнение цен с предыдущим закрытием](#prices) | `symbols`, `current`, `history`, `record` |
+| [Ребалансировка в начале месяца](#weights) | `schedule_function`, `can_trade`, `get_open_orders`, `rebalance` |
+| [Вход и выход по средней цене](/language/strategy-language/overview#first-strategy) | `order_target_percent`, `record`, `analyze` |
+| [Отбор по обороту](/language/strategy-language/pipelines#liquidity) | `indicators`, `signals.is_ready` |
+| [Сравнение двух периодов средней](/language/writing-strategies/parameter-sweeps) | `history`, `current`, `record` |
+
+## Сравнение с предыдущим закрытием {#prices}
+
+[Текущую цену](/language/strategy-language/market-data#current) и [предыдущий бар](/language/strategy-language/market-data#history) запрашиваем отдельно. Строки сопоставляем по `sid`. Если текущая цена относится к старому бару или предыдущая цена отсутствует, за эту дату записываем `None`. Пример не создаёт заявок.
+
+```python
+import math
+
+
+async def initialize(context):
+    context.stocks = await context.symbols("SBER@MISX", "GAZP@MISX")
+
+
+async def handle_data(context, data):
+    current = await data.current(context.stocks, ["close"])
+    history = await data.history(context.stocks, bar_count=1, fields=["close"])
+    now = {row["sid"]: row for row in current.iter_rows(named=True)}
+    previous = {row["sid"]: row["close"] for row in history.iter_rows(named=True)}
+
+    changes = {}
+    for stock in context.stocks:
+        row = now.get(stock.sid)
+        last = previous.get(stock.sid)
+        change = None
+        if row is not None and row["date"] == data.current_dt:
+            close = row["close"]
+            if all(x is not None and math.isfinite(x) and x > 0 for x in (last, close)):
+                change = close / last - 1
+        changes[f"change_{stock.symbol}"] = change
+    context.record(**changes)
+```
+
+В дневном отчёте появятся `change_SBER` и `change_GAZP`. Например, при закрытиях 200 и 202 значение равно `0.01`. Для доходности только по завершённым предыдущим барам есть [`data.returns`](/language/strategy-language/market-data#returns).
+
+## Ребалансировка в начале месяца {#weights}
+
+На первой сессии каждого месяца стратегия задаёт каждому из двух листингов целевой вес 20%. Если один рынок закрыт, есть открытые заявки или не хватает свежих цен, обработчик пропускает ребалансировку этого месяца.
+
+```python
+import math
+from ziplime.api import date_rules
+
+
+async def initialize(context):
+    context.stocks = await context.symbols("SBER@MISX", "GAZP@MISX")
+    context.schedule_function(set_weights, date_rule=date_rules.month_start())
+
+
+async def set_weights(context, data):
+    stocks = context.stocks
+    if context.get_open_orders() or not data.can_trade(stocks).all():
+        return
+    quotes = await data.current(stocks, ["close"])
+    valid = {
+        row["sid"] for row in quotes.iter_rows(named=True)
+        if row["date"] == data.current_dt and row["close"] is not None
+        and math.isfinite(row["close"]) and row["close"] > 0
+    }
+    if valid != {stock.sid for stock in stocks}:
+        return
+    await context.rebalance({stock: 0.2 for stock in stocks})
+```
+
+<Warning>
+  Пример рассчитан на отдельный портфель из двух акций. [`rebalance`](/language/strategy-language/orders#rebalance) назначает нулевую цель остальным доступным позициям. Для изменения одной позиции используйте [целевые заявки](/language/strategy-language/orders#target-weight).
+</Warning>
+
+## Запуск примеров {#run}
+
+Выберите **1д** и период, в который попадают начала нескольких месяцев. Нажмите **«Запуск»**.
+
+- В первом примере проверьте `change_SBER` и `change_GAZP`. Сделок у этой стратегии нет.
+- Во втором откройте **«Заявки»** и **«Сделки»**. Сравните дату заявки с первой торговой сессией месяца, а дату исполнения — с изменением позиции в **«Портфеле»**.
+
+Подробнее о [параметрах запуска](/language/introduction/install-and-run#quickstart) и [полях отчёта](/language/writing-strategies/backtesting#report).

@@ -1,0 +1,59 @@
+---
+title: "11.2. Сравнение параметров"
+description: "Как сравнить средние за 10 и 20 баров на одних данных и проверить влияние периода на сделки"
+---
+
+Откройте [«Бэктестинг»](https://ziplime.finam.ru/strategies/backtest), выберите дневные бары и период в несколько месяцев. Для первого сравнения посчитайте два варианта сигнала за один запуск. Так оба варианта увидят одну цену и одинаковый набор дат.
+
+## Две средние в одной стратегии
+
+```python
+import math
+
+SHORT = 10
+LONG = 20
+
+
+async def initialize(context):
+    context.stock = await context.symbol("SBER@MISX")
+
+
+async def handle_data(context, data):
+    assets = [context.stock]
+    bars = await data.history(assets, bar_count=LONG, fields=["close"])
+    current = await data.current(assets, ["close"])
+    if bars.height < LONG or current.is_empty():
+        return
+    prices = bars.sort("date")["close"]
+    close = current["close"][0]
+    if any(x is None or not math.isfinite(x) for x in [close, *prices]):
+        return
+    fast = prices.tail(SHORT).mean()
+    slow = prices.mean()
+    context.record(
+        short_mean=fast, long_mean=slow, last_close=close,
+        short_signal=int(close > fast), long_signal=int(close > slow),
+    )
+
+
+def analyze(context, perf):
+    columns = ["last_close", "short_mean", "long_mean", "short_signal", "long_signal"]
+    rows = perf.reindex(columns=columns).dropna()
+    different = rows[rows["short_signal"] != rows["long_signal"]]
+    print("Сессий с разными сигналами", len(different))
+    print(different.head())
+```
+
+Укажите положительные целые периоды, причём `SHORT` должен быть меньше `LONG`. Оба сигнала вычисляются только при наличии полного длинного окна. Текущее закрытие в средние не входит.
+
+## Сравнение результатов {#results}
+
+Если закрытие равно 305, короткая средняя равна 300, а длинная — 310, получатся `short_signal=1` и `long_signal=0`. В выводе `analyze` найдите первую такую дату. Этот пример только сравнивает сигналы, поэтому **«Заявки»** и **«Сделки»** останутся пустыми.
+
+Чтобы сравнить уже исполненные сделки, откройте [стратегию с целевым весом 25%](/language/strategy-language/overview#first-strategy).
+
+1. Запустите её с `context.window = 20`. Для удобства переименуйте показатель `mean_20` в `mean_close` в `context.record` и в `analyze`.
+2. Повторите расчёт с `context.window = 10`. Оставьте прежними инструмент, даты, таймфрейм и начальный капитал.
+3. В **«Бэктестах»** откройте оба результата. Сопоставьте дату первого расхождения сигналов, заявки на эту дату и [фактические сделки](/language/writing-strategies/backtesting#report).
+
+В отдельных запусках короткое окно может дать сигнал раньше длинного. Сравнивайте даты, на которых у обеих стратегий уже достаточно истории.

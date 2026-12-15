@@ -1,0 +1,65 @@
+---
+title: "6.3. Номинал, ГО и комиссии"
+description: "Как пересчитать цену в денежную сумму, выбрать целое количество контрактов и проверить обеспечение"
+---
+
+Для расчёта нужен конкретный листинг `ExchangeAsset`. Если работаете через непрерывную серию, сначала вызовите `await data.current_contract(cf)`. У движка три разные величины для фьючерса. Номинал показывает размер позиции по цене контракта, гарантийное обеспечение (ГО) зависит от модели, а изменение цены отражается на деньгах через вариационную маржу.
+
+## Размер позиции {#notional}
+
+| Метод без `await` | Результат |
+| --- | --- |
+| `context.notional_exposure(asset, amount, price)` | `amount × price × asset.asset.multiplier` со знаком позиции |
+| `context.contracts_for_notional(asset, notional, price)` | `int(notional / (price × multiplier))` с округлением к нулю. При нулевой цене или множителе возвращает `0` |
+
+В этом фрагменте `context.si` создан через `continuous_future`. Номинал 200 000 задан для демонстрации. Код только записывает результат в отчёт.
+
+```python
+import math
+
+contract = await data.current_contract(context.si)
+if contract is None:
+    return
+bar = await data.current([contract], ["close"])
+if bar.is_empty():
+    return
+price = bar["close"][0]
+if price is None or not math.isfinite(price) or price <= 0:
+    return
+qty = context.contracts_for_notional(contract, 200_000, price)
+value = context.notional_exposure(contract, qty, price)
+context.record(target_qty=qty, target_notional=value)
+```
+
+Если цена равна 900, а множитель — 100, один контракт даёт номинал 90 000. Для цели 200 000 получится два контракта, для цели −200 000 получится −2. Сумма `get_asset_positions_value` считается без множителя. Для номинала используйте `notional_exposure`.
+
+В [`order_target`](/language/strategy-language/orders) передавайте целевое количество, в `order` — изменение количества. Для `rebalance` веса фьючерсов задаются по номиналу.
+
+## Гарантийное обеспечение {#margin}
+
+| Вызов без `await` | Что проверить |
+| --- | --- |
+| `context.models_futures_margin()` | Считает ли движок ГО |
+| `context.futures_margin_requirement(maintenance=False, currency=None)` | Сумма по открытым позициям. Для поддерживающего требования укажите `maintenance=True` |
+| `context.futures_margin_by_currency(maintenance=False)` | Словарь сумм по валютам обеспечения |
+| `context.realism_warnings()` | Какие ограничения есть у настроенной симуляции |
+
+При нескольких валютах укажите, например, `currency="RUB"` или запросите словарь. Если `models_futures_margin()` вернул `False`, нулевое требование описывает настройки бэктеста. Для реального счёта сверяйте обеспечение с данными брокера.
+
+Вставьте этот фрагмент в `handle_data`, чтобы сопоставить начальное и поддерживающее требования по рублёвым позициям.
+
+```python
+context.record(
+    margin_enabled=context.models_futures_margin(),
+    initial_margin=context.futures_margin_requirement(currency="RUB"),
+    maintenance=context.futures_margin_requirement(maintenance=True, currency="RUB"),
+)
+```
+
+Если в учебной модели начальное требование составляет 15 000 ₽ на контракт, а поддерживающее равно 80% начального, для двух контрактов получатся 30 000 ₽ и 24 000 ₽ соответственно. Фактические значения смотрите в своём запуске.
+
+## Изменение цены и расходы {#costs}
+
+Для неизменной позиции изменение денежной оценки за интервал рассчитывается как `количество × (новая цена − прежняя цена) × множитель`. При росте с 900 до 903 два контракта с множителем 100 дают изменение на 600 до расходов. У короткой позиции из двух контрактов знак противоположный. Сравнивайте цены одной поставки.
+
+При [переносе позиции](/language/strategy-language/futures-example#result) расходы возникают и при закрытии старого контракта, и при открытии нового. Например, при условной комиссии 1 ₽ за контракт перенос двух контрактов обойдётся в 4 ₽ до учёта проскальзывания. Разница цен двух поставок в момент перехода сама по себе не показывает прибыль по позиции.

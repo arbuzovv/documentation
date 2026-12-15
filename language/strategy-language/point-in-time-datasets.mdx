@@ -1,20 +1,62 @@
 ---
-title: "Данные на момент публикации"
-description: "MOEX AlgoPack, фундаментальные показатели, сделки инсайдеров и календарь отчётностей без заглядывания в будущее"
+title: "3.3. Данные на момент публикации"
+description: "Собственный Parquet, Hugging Face и MOEX AlgoPack. Когда строка становится доступна стратегии"
 ---
 
-Данные на момент публикации (point-in-time) индексируются по дате, когда строка **стала публичной**, поэтому стратегия на баре `t` видит только то, что было известно к `t`. Ziplime читает такие данные напрямую — без шага загрузки и без сборки бандла. Для российского рынка это прежде всего MOEX AlgoPack через zipfinam; встроенные наборы на Hugging Face Hub описывают компании США.
+Для данных с задержкой важны две даты. Если отчёт за март стал публичным 10 апреля, использовать его в марте нельзя. У источников `dataset://` и `hf://` столбец `date` результата содержит время доступности сведений в UTC. Вызовы `data.current` и `data.history` по этим источникам видят только строки **строго раньше** момента чтения. Для рыночной цены допустим бар с совпадающей меткой.
 
-## MOEX AlgoPack
+## Свой набор Parquet {#user-dataset}
 
-[AlgoPack](https://data.moex.com) — аналитика, которую Мосбиржа считает по собственной ленте сделок и стакану. Её не восстановить по свечам: биржа видит каждую заявку, включая снятые. zipfinam регистрирует схему адресов `algopack://`, и таблицы читаются той же строкой, что и цены:
+### `user_dataset`
 
-```bash
-pip install "zipfinam[algopack]"
-export ALGOPACK_API=...     # ключ MOEX AlgoPack, подписка на https://data.moex.com
-```
+`await context.user_dataset(name, fields=None, resolution=None)`
+
+Подключает набор, принадлежащий пользователю запуска. Можно передать `"my-signals"` или `"dataset://my-signals"`. Имя содержит от 1 до 63 символов. Первый — строчная латинская буква или цифра, далее допустимы также `_` и `-`. Метод возвращает источник для `data_source`.
 
 ```python
+from datetime import timedelta
+from ziplime.data.data_sources.huggingface.huggingface_data_source import Resolution
+
+
+async def initialize(context):
+    context.stocks = await context.symbols("SBER@MISX", "GAZP@MISX")
+    context.scores = await context.user_dataset(
+        "my-signals", fields=["score"], resolution=Resolution.LATEST_ROW,
+    )
+
+
+async def handle_data(context, data):
+    rows = await data.history(
+        assets=context.stocks, fields=["score"],
+        since=timedelta(days=30), data_source=context.scores,
+    )
+    context.record(reports_30d=rows.height)
+```
+
+Если отдельная настройка не нужна, передайте `data_source="dataset://my-signals"` прямо в `history` или `current`. Первое чтение подключит источник, последующие используют его повторно.
+
+<Note>
+  Для примера нужен доступный в вашем аккаунте набор `my-signals` с полем `score`. Замените имя и поле своими. По адресу `dataset://` можно обратиться только к своему набору.
+</Note>
+
+### Столбцы входного файла
+
+| Роль | Пример и правила |
+| --- | --- |
+| Инструмент | `ticker`, `asset_ticker`, `symbol` или `entity_id`. Строки без сопоставленного листинга пропускаются. Входной столбец `sid` запрещён |
+| Дата доступности | `feature_available_at`, `knowledge_date`, `knowledge_day`, `available_at`, `disclosure_date`, `notification_date` или `date`. Используйте фактический момент публикации |
+| Дата события | Например, `event_date` или `period_of_report`. Для этих полей движок сдвигает доступность вперёд, если она раньше самого события |
+| Данные | В примере нужен числовой `score`. Имена в `fields` должны существовать в файле |
+
+Для `data.current` значение `Resolution.LATEST_ROW` по умолчанию берёт последнюю доступную строку каждого инструмента целиком. `Resolution.COALESCE` берёт последнее непустое значение отдельно по каждому полю. Так можно учесть пересмотр отчёта, где заполнена только часть граф. `history` сохраняет последовательность публикаций.
+
+## MOEX AlgoPack {#algopack}
+
+Для данных Мосбиржи укажите в `data_source` адрес нужной таблицы. В этом примере `context.sber` — листинг `SBER@MISX`, сохранённый в `initialize`.
+
+```python
+import zipfinam
+
 flow = await data.history(
     assets=[context.sber],
     fields=["disb", "val"],
@@ -23,28 +65,13 @@ flow = await data.history(
 )
 ```
 
-| Таблица | Что видит стратегия | Рынки |
-| --- | --- | --- |
-| `tradestats` | Кто пересекал спред: объём агрессивных покупок против продаж (`disb`) | акции, фьючерсы, валюта |
-| `orderstats` | Какие заявки выставили и какие сняли: настоящий спрос против декорации | акции, фьючерсы, валюта |
-| `obstats` | Спред в б.п., глубина и дисбаланс стакана каждые 5 минут | акции, фьючерсы, валюта |
-| `hi2` | Концентрация потока: покупает толпа или один игрок | акции, фьючерсы |
-| `futoi` | Открытый интерес физлиц против юрлиц | фьючерсы |
-| `alerts` | Сигналы биржи об аномальной активности | акции, фьючерсы, валюта |
+Дневной итог доступен после окончания соответствующих московских суток. Для внутридневных значений источник учитывает конец интервала и задержку публикации. [Справочник AlgoPack](/language/strategy-language/algopack#publication) описывает обработку `systime`, выбор частоты и проверку пропусков.
 
-Каждая строка становится видна стратегии в момент, когда **биржа её опубликовала**:
+Для фьючерсов используйте `algopack://fo/tradestats` по отдельной поставке или [`algopack://fo/futoi` по всему корню](/language/strategy-language/futures-open-interest).
 
-- дневной итог виден на следующей сессии, а не в течение своей;
-- `hi2` биржа публикует примерно через шесть минут после своей метки времени, и раньше этого стратегия его не увидит;
-- строки, которые биржа пересчитала задним числом, остаются в бэктесте на своём месте до даты пересчёта.
+## Наборы данных на Hugging Face Hub {#hugging-face}
 
-Пятиминутные данные — по адресу `algopack://eq/tradestats/5min`. Загруженная история кэшируется на диске, поэтому повторный бэктест по тем же годам не скачивает её заново. Пять готовых стратегий — по одной на таблицу — лежат в [`examples/algorithms/algopack`](https://github.com/arbuzovv/zipFinam/tree/main/examples/algorithms/algopack) репозитория zipfinam.
-
-## Наборы данных на Hugging Face Hub
-
-```bash
-pip install "ziplime[huggingface]"
-```
+Следующие примеры применимы, когда в вашей среде доступен источник `hf://` и соответствующие инструменты. Для акций и фьючерсов Мосбиржи начните с [MOEX AlgoPack](#algopack).
 
 | Набор | Что содержит |
 | --- | --- |
@@ -74,7 +101,9 @@ df = await data.history(
   Форма в одну строку подключает окно самой симуляции, поэтому **не видит ничего, что было опубликовано до первого бара**. Сигнал, который смотрит на 90 дней назад, начинает работу вслепую. Если нужна история до начала запуска, используйте явную форму с более ранним `start_date`.
 </Warning>
 
-### Явная форма
+### `huggingface_dataset`
+
+`await context.huggingface_dataset(repo_id, config=None, revision=None, fields=None, start_date=None, end_date=None, name=None)`
 
 Подключите набор один раз в `initialize`, захватив период до первого бара, и читайте его как любой другой источник:
 
@@ -85,7 +114,7 @@ LOOKBACK = datetime.timedelta(days=120)
 
 
 async def initialize(context):
-    context.universe = await context.universe_symbols("Q500US")
+    context.universe = await context.universe_symbols("Q500US")  # если набор есть в базе
     context.insiders = await context.huggingface_dataset(
         "ZipLime/insider-trading",
         config="features",
@@ -102,7 +131,7 @@ async def handle_data(context, data):
         fields=["is_cluster_buy"],
         data_source=context.insiders,
     )
-    ...
+    context.record(insider_rows=rows.height)
 ```
 
 | Аргумент | Значение |
@@ -127,7 +156,7 @@ Pinned a Hugging Face dataset to the commit it is at now
 
 ### Читайте отчёт о подключении
 
-При подключении в журнал выводится, сколько частей Parquet прочитано, сколько строк попало в окно и сколько сопоставлено с листингами, а также какие тикеры не совпали ни с одним листингом. Большая потеря обычно значит, что в базе инструментов не хватает бумаг: загрузите их, иначе эти строки молча пропадут из всех чтений.
+Сверьте число строк за выбранный период и совпадение тикеров с листингами. Если строк мало, проверьте покрытие рынка, дату публикации и названия полей в запросе.
 
 ## Событийным данным нужен `since`
 
@@ -135,10 +164,17 @@ Pinned a Hugging Face dataset to the commit it is at now
 
 ## В векторных сигналах
 
-Подключённый набор доступен и в `compute_signals` как `prices.dataset(name)`. Подробнее — в разделе [«Векторные сигналы»](/language/strategy-language/vectorized-signals).
+Для векторного расчёта объявите словарь `context.datasets`. Ключ определяет имя набора в `prices.dataset(name)`. Значением может быть источник, зарегистрированное имя или адрес.
 
-## Другие схемы адресов
+```python
+async def initialize(context):
+    context.universe = await context.symbols("SBER@MISX", "GAZP@MISX")
+    context.datasets = {"reports": "dataset://my-signals"}
 
-Схема `hf://` встроена в движок. Расширения регистрируют собственные схемы, и стратегия читает `data.history(..., data_source="scheme://...")` без какой-либо регистрации со своей стороны — так zipfinam добавляет `algopack://`. Подробнее — в разделе [«Площадки и календари»](/language/strategy-language/venues-and-calendars).
 
-Разобранные примеры с результатами и контрольными запусками — в [`examples/huggingface`](https://github.com/Limex-com/ziplime/tree/master/examples/huggingface) репозитория Ziplime.
+def compute_signals(context, prices):
+    reports = prices.dataset("reports")
+    return {"fresh_score": reports.score.where(reports.age_days <= 30)}
+```
+
+Строки выравниваются по времени баров отдельно для каждого инструмента. `known_at` содержит время последней доступной публикации, `age_days` — её возраст в днях. Подключение источника само по себе не добавляет его в панель. Подробнее о [векторных сигналах](/language/strategy-language/vectorized-signals).

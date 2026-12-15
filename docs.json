@@ -2,7 +2,7 @@
   "$schema": "https://mintlify.com/docs.json",
   "theme": "mint",
   "name": "Финам ZipLime",
-  "description": "Документация платформы Финам ZipLime: разработка, тестирование и запуск алгоритмических торговых стратегий.",
+  "description": "Синтаксис стратегий на Python и примеры для редактора ZipLime. Данные Мосбиржи, фьючерсы, заявки, портфель и проверка бэктестов на платформе Финама.",
   "colors": {
     "primary": "#887DF0",
     "light": "#887DF0",
@@ -14,127 +14,177 @@
   },
   "favicon": "/favicon.svg",
   "navigation": {
-    "tabs": [
+    "languages": [
       {
-        "tab": "Руководство",
+        "language": "ru",
         "groups": [
           {
-            "group": "Начало работы",
+            "group": "Синтаксис и API",
             "pages": [
-              "guide/getting-started/overview",
-              "guide/getting-started/how-it-works",
-              "guide/getting-started/registration"
+              "index",
+              {
+                "group": "1. Стратегия на Python",
+                "root": "language/strategy-language/overview",
+                "pages": [
+                  "language/strategy-language/algorithm-file",
+                  "language/strategy-language/scheduling-and-controls",
+                  "language/strategy-language/examples"
+                ]
+              },
+              "language/strategy-language/context-api",
+              {
+                "group": "3. Биржевые данные",
+                "root": "language/strategy-language/market-data",
+                "pages": [
+                  "language/strategy-language/venues-and-calendars",
+                  "language/writing-strategies/timeframes-and-history",
+                  "language/strategy-language/point-in-time-datasets"
+                ]
+              },
+              "language/strategy-language/orders",
+              {
+                "group": "5. Портфель, счёт и метрики",
+                "root": "language/strategy-language/portfolio-and-recording",
+                "pages": [
+                  "language/strategy-language/currencies"
+                ]
+              },
+              {
+                "group": "6. Фьючерсы",
+                "root": "language/strategy-language/futures",
+                "pages": [
+                  "language/strategy-language/futures-contracts",
+                  "language/strategy-language/continuous-futures",
+                  "language/strategy-language/futures-margin",
+                  "language/strategy-language/futures-open-interest",
+                  "language/strategy-language/futures-example"
+                ]
+              },
+              {
+                "group": "7. Данные Финама и Мосбиржи",
+                "root": "language/strategy-language/zipfinam",
+                "pages": [
+                  "language/strategy-language/finam-bars",
+                  "language/strategy-language/algopack",
+                  "language/writing-strategies/live-trading"
+                ]
+              },
+              "language/strategy-language/futures-options-bonds",
+              {
+                "group": "9. Индикаторы и сигналы",
+                "root": "language/strategy-language/vectorized-signals",
+                "pages": [
+                  "language/strategy-language/pipelines"
+                ]
+              }
             ]
           },
           {
-            "group": "Платформа",
+            "group": "Запуск и проверка",
             "pages": [
-              "guide/platform/ai-agent-team",
-              "guide/platform/three-levels",
-              "guide/platform/product-features",
-              "guide/platform/real-trading"
-            ]
-          },
-          {
-            "group": "Продукт",
-            "pages": [
-              "guide/product/two-environments",
-              "guide/product/engine-and-technology",
-              "guide/product/infrastructure-and-security",
-              "guide/product/how-we-are-different"
-            ]
-          },
-          {
-            "group": "Тарифы и события",
-            "pages": [
-              "guide/plans/pricing-and-registration",
-              "guide/plans/championships-and-events"
-            ]
-          },
-          {
-            "group": "Справка",
-            "pages": [
-              "guide/resources/faq",
-              "guide/resources/glossary"
-            ]
-          }
-        ]
-      },
-      {
-        "tab": "Синтаксис ZipLime",
-        "groups": [
-          {
-            "group": "Введение",
-            "pages": [
-              "language/introduction/engine-overview",
               "language/introduction/install-and-run",
-              "language/introduction/local-mcp",
-              "language/introduction/under-the-hood",
+              {
+                "group": "11. Бэктест и результаты",
+                "root": "language/writing-strategies/backtesting",
+                "pages": [
+                  "language/writing-strategies/costs-and-commissions",
+                  "language/writing-strategies/parameter-sweeps"
+                ]
+              },
+              "language/writing-strategies/troubleshooting",
+              {
+                "group": "13. Движок ZipLime",
+                "root": "language/introduction/engine-overview",
+                "pages": [
+                  "guide/product/engine-and-technology",
+                  "language/introduction/under-the-hood"
+                ]
+              },
+              {
+                "group": "14. Перенос стратегий",
+                "root": "language/migrating/overview",
+                "pages": [
+                  "language/migrating/from-metatrader",
+                  "language/migrating/from-quik",
+                  "language/migrating/from-tradingview",
+                  "language/migrating/from-quantconnect",
+                  "language/migrating/from-zipline-quantopian",
+                  "language/strategy-language/zipline-migration"
+                ]
+              },
               "language/introduction/whats-new"
             ]
           },
           {
-            "group": "Разработка стратегий",
+            "group": "Интерфейс платформы",
             "pages": [
-              "language/writing-strategies/three-levels",
-              "language/writing-strategies/timeframes-and-history",
-              "language/writing-strategies/costs-and-commissions",
-              "language/writing-strategies/live-trading"
-            ]
-          },
-          {
-            "group": "Справочник языка",
-            "pages": [
-              "language/strategy-language/overview",
-              "language/strategy-language/algorithm-file",
-              "language/strategy-language/context-api",
-              "language/strategy-language/market-data",
-              "language/strategy-language/orders",
-              "language/strategy-language/portfolio-and-recording",
-              "language/strategy-language/scheduling-and-controls",
-              "language/strategy-language/futures-options-bonds",
-              "language/strategy-language/point-in-time-datasets",
-              "language/strategy-language/vectorized-signals",
-              "language/strategy-language/venues-and-calendars",
-              "language/strategy-language/pipelines",
-              "language/strategy-language/zipline-migration"
-            ]
-          },
-          {
-            "group": "Переход на ZipLime",
-            "pages": [
-              "language/migrating/from-metatrader",
-              "language/migrating/from-quik",
-              "language/migrating/from-tradingview",
-              "language/migrating/from-quantconnect",
-              "language/migrating/from-zipline-quantopian"
-            ]
-          },
-          {
-            "group": "Ограничения",
-            "pages": [
-              "language/limitations/not-for-hft"
+              {
+                "group": "16. О платформе",
+                "root": "guide/getting-started/overview",
+                "pages": [
+                  "guide/platform/product-features",
+                  "guide/product/how-we-are-different",
+                  "language/limitations/not-for-hft",
+                  "guide/product/two-environments",
+                  "guide/product/infrastructure-and-security"
+                ]
+              },
+              {
+                "group": "17. Начало работы",
+                "root": "guide/getting-started/how-it-works",
+                "pages": [
+                  "guide/getting-started/registration",
+                  "guide/plans/pricing-and-registration",
+                  "guide/plans/championships-and-events"
+                ]
+              },
+              {
+                "group": "18. Создание стратегии",
+                "root": "guide/platform/three-levels",
+                "pages": [
+                  "guide/platform/ai-agent-team",
+                  "language/writing-strategies/three-levels"
+                ]
+              },
+              "guide/platform/real-trading",
+              "guide/resources/glossary",
+              "guide/resources/faq"
             ]
           }
         ]
       }
-    ],
-    "global": {
-      "anchors": []
-    }
+    ]
   },
   "navbar": {
     "links": [
       {
-        "label": "Поддержка",
+        "label": "Бэктестинг",
+        "href": "https://ziplime.finam.ru/strategies/backtest"
+      },
+      {
+        "label": "Стратегии",
+        "href": "https://ziplime.finam.ru/strategies"
+      },
+      {
+        "label": "Документация",
+        "href": "https://docs.ziplime.ru/guide/getting-started/overview"
+      },
+      {
+        "label": "Обучение",
+        "icon": "graduation-cap",
+        "href": "/guide/getting-started/how-it-works"
+      },
+      {
+        "label": "Связаться с нами",
+        "icon": "headset",
         "href": "mailto:varbuzov@corp.finam.ru"
+      },
+      {
+        "label": "В ZipLime",
+        "icon": "arrow-right-from-bracket",
+        "href": "https://ziplime.finam.ru/home"
       }
-    ],
-    "primary": {
-      "type": "button",
-      "label": "Платформа",
-      "href": "http://ziplime.finam.ru"
-    }
+    ]
   },
   "footer": {
     "links": [
@@ -154,7 +204,6 @@
     ]
   },
   "background": {
-    "decoration": "grid",
     "color": {
       "light": "#FFFFFF",
       "dark": "#050606"
@@ -164,9 +213,18 @@
     "family": "Inter"
   },
   "appearance": {
-    "default": "dark"
+    "default": "light"
   },
   "search": {
-    "prompt": "Поиск по документации"
+    "prompt": "Найти метод или раздел"
+  },
+  "contextual": {
+    "options": [
+      "copy",
+      "view",
+      "chatgpt",
+      "claude"
+    ],
+    "display": "toc"
   }
 }

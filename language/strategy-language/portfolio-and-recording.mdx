@@ -1,163 +1,112 @@
 ---
-title: "Портфель и запись метрик"
-description: "Проверка состояния портфеля и счёта, а также запись пользовательских метрик"
+title: "5. Портфель, счёт и метрики"
+description: "Позиции по листингу и счёту, поля Portfolio и Account, запись значений в perf"
 ---
 
-Используйте `context.portfolio`, чтобы во время запуска проверять результаты стратегии и позиции. В `context.account` доступны показатели кредитного плеча, маржи и счёта в целом. Метод `context.record(...)` записывает пользовательские метрики в итоговую таблицу результатов.
+`context.portfolio` и `context.account` — синхронные свойства. В них отражены уже учтённые исполнения. При исполнении на следующем баре новую позицию можно увидеть в обработчике этого бара. Сразу после отправки заявки проверьте её статус через [методы заявок](/language/strategy-language/orders).
 
-## Поля портфеля
+| Объект или метод | Описание |
+| --- | --- |
+| [`context.portfolio.positions`](#positions) | Позиция по листингу или полному ключу |
+| [`await context.portfolio.get_asset_positions`](#accounts) | Позиции по базовому активу на разных площадках и счетах |
+| [`context.portfolio`](#portfolio) | Денежный остаток, стоимость, экспозиция и доходность |
+| [`context.account`](#account) | Доступные средства, плечо и маржа |
+| [`context.record`](#record) | Значения, которые будут видны в дневном отчёте |
 
-`context.portfolio` — объект `Portfolio`, который обновляется по ходу симуляции.
+**Пример.** [Разобрать первую сделку по полям отчёта](/language/writing-strategies/backtesting#report).
 
-Основные поля:
+## Поиск позиции {#positions}
+
+В 2.12.0 `positions` можно читать по листингу. Поиск проверяет равенство листинга или совпадение `sid`.
+
+```python
+positions = context.portfolio.positions
+position = positions.get(context.stock)
+amount = 0 if position is None else position.amount
+context.record(shares_held=amount)
+```
+
+- `positions.get(stock, default)` вернёт `default` при отсутствии позиции. Значение по умолчанию — `None`.
+- `positions[stock]` для отсутствующей позиции вызовет `KeyError`. Для проверки наличия подходит `stock in positions`.
+- Если листинг есть на нескольких счетах или у нескольких исполнителей, все три сокращённых обращения вызывают `ValueError`. Укажите полный ключ `(exchange_name, trading_account_id, stock)`.
+- При обходе словаря ключи всегда остаются тройками.
+
+```python
+for (exchange, account, listing), position in context.portfolio.positions.items():
+    print(exchange, account, listing.symbol, position.amount)
+
+key = ("LIME", "simulation_account", context.stock)
+position = context.portfolio.positions.get(key)
+```
+
+В примере указаны имя и счёт стандартного `SimulationExchange`. Для своего запуска подставьте фактические идентификаторы.
+
+### Поля Position
 
 | Поле | Значение |
 | --- | --- |
-| `starting_cash` | Начальный остаток денежных средств |
-| `cash` | Текущие денежные средства |
-| `portfolio_value` | Денежные средства плюс стоимость позиций |
-| `pnl` | Прибыль и убыток |
-| `returns` | Текущая доходность |
-| `cash_flow` | Изменение денежных средств |
-| `positions_value` | Общая рыночная стоимость позиций в валюте портфеля |
-| `positions_exposure` | Общая экспозиция позиций в валюте портфеля |
-| `positions` | Позиции с ключом `(exchange_name, trading_account_id, listing)`. Удобнее пользоваться вспомогательными методами ниже |
+| `asset` | Листинг позиции |
+| `amount` | Количество со знаком |
+| `cost_basis` | Учётная стоимость единицы |
+| `last_sale_price`, `last_sale_date` | Последняя синхронизированная цена и её дата, если доступна |
+| `exchange_name`, `trading_account_id` | Исполнитель и счёт |
 
-Пример для портфеля в рублях:
+## Позиции по нескольким счетам {#accounts}
+
+Все шесть методов вызываются с `await`. У каждого одна и та же форма аргументов `(asset, exchange_name=None, trading_account_id=None)`. Если фильтры не указаны, учитываются все счета и исполнители.
+
+| Вызов | Что возвращает |
+| --- | --- |
+| `await context.portfolio.get_exchange_asset_positions(asset, exchange_name=None, trading_account_id=None)` | Список позиций по `asset.sid` |
+| `await context.portfolio.get_asset_positions(asset, exchange_name=None, trading_account_id=None)` | Список по идентификатору базового актива `asset.asset.id`, включая другие листинги |
+| `await context.portfolio.get_exchange_asset_positions_amount(asset, exchange_name=None, trading_account_id=None)` | Сумма количеств по SID |
+| `await context.portfolio.get_asset_positions_amount(asset, exchange_name=None, trading_account_id=None)` | Сумма количеств по базовому активу |
+| `await context.portfolio.get_exchange_asset_positions_value(asset, exchange_name=None, trading_account_id=None)` | Сумма `amount * last_sale_price` по SID |
+| `await context.portfolio.get_asset_positions_value(asset, exchange_name=None, trading_account_id=None)` | Такая же сумма по базовому активу |
+
+Методы `*_amount` и `*_value` также принимают `ContinuousFuture` и суммируют позиции контрактов цепочки. Для номинала фьючерса дополнительно нужен множитель, который учитывает [`context.notional_exposure`](/language/strategy-language/futures-margin). Для пересчёта в другую валюту используйте [`context.value_positions`](/language/strategy-language/currencies).
+
+## Поля портфеля {#portfolio}
+
+| Свойство `context.portfolio` | Значение |
+| --- | --- |
+| `starting_cash`, `start_date` | Начальные средства и дата старта |
+| `cash`, `cash_flow` | Текущие деньги и накопленное изменение денежных средств |
+| `portfolio_value` | Стоимость портфеля |
+| `positions_value`, `positions_exposure` | Стоимость позиций и экспозиция. Для фьючерсов эти величины различаются |
+| `pnl`, `returns` | Накопленный финансовый результат и доходность |
+| `positions` | Словарь позиций |
+
+## Поля счёта {#account}
+
+| Свойство `context.account` | Значение в стандартной симуляции |
+| --- | --- |
+| `settled_cash`, `available_funds`, `excess_liquidity`, `regt_equity` | Денежный остаток |
+| `equity_with_loan`, `net_liquidation` | Стоимость портфеля и чистая ликвидационная стоимость |
+| `total_positions_value`, `total_positions_exposure` | Стоимость и экспозиция позиций |
+| `leverage`, `net_leverage` | Валовое и чистое плечо |
+| `cushion` | Отношение денег к стоимости портфеля |
+| `buying_power`, `regt_margin`, `day_trades_remaining` | По умолчанию бесконечность |
+| `accrued_interest`, `initial_margin_requirement`, `maintenance_margin_requirement` | По умолчанию нули. Для НКД облигации используйте `context.accrued_interest`, для маржи — `context.futures_margin_requirement` |
+
+Подключённый исполнитель может переопределять значения счёта. Для проверки допущений симуляции вызовите `context.realism_warnings()`. Он возвращает список предупреждений с полями `code` и `detail`.
+
+## Запись пользовательских метрик {#record}
+
+`context.record(*args, **kwargs)` принимает именованные значения или позиционные пары `"имя", значение`. Повторная запись меняет значение по ключу. `context.recorded_vars` возвращает копию словаря.
 
 ```python
 async def handle_data(context, data):
-    cash = context.portfolio.cash
-    value = context.portfolio.portfolio_value
+    portfolio = context.portfolio
+    context.record("open_positions", len(portfolio.positions))
+    context.record(cash_at_bar=portfolio.cash, observed_leverage=context.account.leverage)
 
-    if cash > 1_000_000:
-        ...
 
-    context.record(cash=cash, portfolio_value=value)
-```
-
-## Вспомогательные методы позиций
-
-Чтобы получить количество или стоимость позиции по одному инструменту, используйте вспомогательные методы.
-
-### `await context.portfolio.get_asset_positions(asset, exchange_name=None, trading_account_id=None)`
-
-Возвращает позиции, соответствующие идентификатору базового инструмента. Метод может объединять разные биржевые листинги одного базового инструмента.
-
-```python
-positions = await context.portfolio.get_asset_positions(context.asset)
-```
-
-### `await context.portfolio.get_exchange_asset_positions(asset, exchange_name=None, trading_account_id=None)`
-
-Возвращает позиции, которые точно соответствуют SID биржевого инструмента.
-
-```python
-positions = await context.portfolio.get_exchange_asset_positions(
-    context.asset,
-    exchange_name="MOEX",
-)
-```
-
-Значение `exchange_name` должно совпадать с именем биржи в конфигурации запуска.
-
-### Методы количества и стоимости
-
-```python
-amount = await context.portfolio.get_asset_positions_amount(context.asset)
-value = await context.portfolio.get_asset_positions_value(context.asset)
-
-exchange_amount = await context.portfolio.get_exchange_asset_positions_amount(
-    context.asset,
-    exchange_name="MOEX",
-)
-exchange_value = await context.portfolio.get_exchange_asset_positions_value(
-    context.asset,
-    exchange_name="MOEX",
-)
-```
-
-Используйте варианты `exchange_asset`, когда важен конкретный листинг. Варианты `asset` подходят, если разные листинги одного базового инструмента нужно рассматривать вместе.
-
-## Поля позиции
-
-Каждый объект `Position` содержит:
-
-| Поле | Значение |
-| --- | --- |
-| `asset` | Биржевой листинг |
-| `amount` | Текущее количество |
-| `cost_basis` | Средняя стоимость одной акции или контракта с учётом комиссии |
-| `last_sale_price` | Последняя синхронизированная цена |
-| `last_sale_date` | Дата и время последней сделки, если доступны |
-| `exchange_name`, `trading_account_id` | Где учитывается позиция |
-
-```python
-positions = await context.portfolio.get_asset_positions(context.asset)
-for position in positions:
-    print(position.amount, position.cost_basis, position.last_sale_price)
-```
-
-## Поля счёта
-
-`context.account` содержит показатели счёта и кредитного плеча.
-
-Основные поля:
-
-| Поле | Значение |
-| --- | --- |
-| `settled_cash` | Денежные средства после расчётов |
-| `buying_power` | Покупательная способность |
-| `equity_with_loan` | Собственные средства с учётом стоимости обеспечения |
-| `total_positions_value` | Общая стоимость позиций в валюте портфеля |
-| `total_positions_exposure` | Общая экспозиция позиций в валюте портфеля |
-| `available_funds` | Доступные средства |
-| `excess_liquidity` | Избыточная ликвидность |
-| `leverage` | Валовая величина кредитного плеча |
-| `net_leverage` | Чистая величина кредитного плеча |
-| `net_liquidation` | Чистая ликвидационная стоимость |
-| `initial_margin_requirement`, `maintenance_margin_requirement` | Маржа, которую требует портфель, включая фьючерсы |
-| `accrued_interest` | Накопленный купонный доход по облигациям в портфеле |
-
-Пример:
-
-```python
-from ziplime.finance.execution import MarketOrder
-
-if context.account.leverage > 1.5:
-    await context.order_target_percent(context.asset, 0.0, style=MarketOrder())
-```
-
-## Запись пользовательских метрик
-
-### `context.record(*args, **kwargs)`
-
-Записанные значения добавляются в ежедневную таблицу результатов и доступны в `analyze`.
-
-```python
-context.record(
-    signal=signal,
-    short_ma=short_ma,
-    long_ma=long_ma,
-    cash=context.portfolio.cash,
-)
-```
-
-Также можно передать чередующиеся позиционные пары «имя — значение»:
-
-```python
-context.record("signal", signal, "cash", context.portfolio.cash)
-```
-
-Для удобства чтения предпочтительнее именованные аргументы.
-
-## Анализ записанных значений
-
-```python
 def analyze(context, perf):
-    print(perf[["portfolio_value", "cash", "signal"]].tail())
+    columns = ["portfolio_value", "returns", "open_positions", "cash_at_bar"]
+    print(perf[columns].tail())
 ```
 
-`perf` — DataFrame pandas с одной строкой на торговую сессию; он формируется после завершения запуска. Точный набор столбцов зависит от набора метрик и имён, переданных в `context.record`. В `perf["positions"]` хранится снимок позиций на каждую сессию, поэтому записанные строки не меняются по ходу запуска. Определяйте `analyze` через обычный `def`.
+`perf` — таблица pandas с индексом по закрытию сессии. При нескольких вызовах внутри дня в строку попадёт последнее значение каждого показателя. Значение сохраняется между сессиями до следующей записи. Для пропусков явно записывайте `None` или `float("nan")`. Выбирайте собственные имена, чтобы не перезаписать встроенные столбцы.
 
-Для фьючерсов размер позиции и риск считайте от номинальной экспозиции, а не от стоимости позиции: открытие фьючерсной позиции не списывает денежные средства. Подробнее — в разделе [«Фьючерсы, опционы и облигации»](/language/strategy-language/futures-options-bonds).
+В `perf["positions"]` хранятся снимки позиций на конец сессии. Чтобы понять, почему позиция изменилась, сопоставьте их с `perf["transactions"]` в [дневном отчёте](/language/writing-strategies/backtesting#report).

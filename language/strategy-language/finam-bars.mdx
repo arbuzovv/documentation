@@ -1,0 +1,56 @@
+---
+title: "7.1. Свечи акций и фьючерсов"
+description: "Как проверить цену, время и объём бара и сравнить закрытие с историей той же поставки"
+---
+
+## Выбор инструмента {#source}
+
+Для акции сохраните `context.stock = await context.symbol("SBER@MISX")` в `initialize`. В обработчике бара цену вернёт `await data.current([context.stock], ["close"])`. Для фьючерса сначала определите действующую поставку на дату бара.
+
+## Свеча активного фьючерса {#bars}
+
+Вставьте стратегию в редактор. Выберите **1д** и период в несколько месяцев. В качестве примера используется серия `Si` на срочном рынке Мосбиржи.
+
+```python
+async def initialize(context):
+    context.series = await context.continuous_future("Si@RTSX", roll_before_days=7)
+
+
+async def handle_data(context, data):
+    contract = await data.current_contract(context.series)
+    if contract is None:
+        return
+    fields = ["open", "high", "low", "close", "volume"]
+    bars = await data.current([contract], fields)
+    if bars.is_empty():
+        return
+    row = bars.row(0, named=True)
+    context.record(
+        ticker=contract.symbol,
+        last_close=row["close"],
+        bar_volume=row["volume"],
+        fresh=row["date"] == data.current_dt,
+    )
+    print(contract.symbol, row["date"], row["open"], row["high"],
+          row["low"], row["close"], row["volume"])
+```
+
+После запуска проверьте `ticker` и `fresh`. При `fresh=False` время последней известной свечи отличается от времени расчёта. Сверьте `row["date"]` с `data.current_dt`, прежде чем принимать решение по такой цене.
+
+## История одной поставки {#ingest}
+
+Добавьте в конец `handle_data` следующий фрагмент. Он сравнит закрытие с предыдущим доступным закрытием **того же контракта**. На дате перехода обе цены относятся к новой поставке.
+
+```python
+previous = await data.history([contract], bar_count=1, fields=["close"])
+if not previous.is_empty() and row["date"] == data.current_dt:
+    base = previous["close"][0]
+    if base is not None and base > 0 and row["close"] is not None:
+        context.record(change=row["close"] / base - 1)
+```
+
+Например, при закрытиях 90 000 и 90 900 значение `change` равно `0.01`, то есть 1%. Если у новой поставки нет предыдущего бара, расчёт пропускается.
+
+## Когда нужна склейка {#call}
+
+Для средней за 60 баров по всей серии передайте в `data.history` сам `context.series`. Для проверки конкретного исполнения используйте тикер из **«Сделок»** и его собственные свечи. Подробнее о [корректировке исторических цен](/language/strategy-language/continuous-futures#history).

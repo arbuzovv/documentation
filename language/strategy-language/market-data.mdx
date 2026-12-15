@@ -1,151 +1,162 @@
 ---
-title: "Рыночные данные"
-description: "Получение текущих значений и исторических окон через объект data"
+title: "3. Биржевые данные"
+description: "BarData, границы исторического окна, OHLCV, торговый календарь и пропуски в данных"
 ---
 
-`data` — объект `BarData`, который передаётся в `handle_data`, функции по расписанию и `before_trading_start`. Каждое чтение асинхронное и возвращает DataFrame **Polars** со столбцами `date`, `sid` и запрошенными полями.
+В `handle_data(context, data)` объект `data` типа `BarData` даёт доступ к данным на момент симуляции. Сначала [найдите листинг](/language/strategy-language/context-api#symbol) через `await context.symbol("SBER@MISX")`. Для чтения цен передавайте списки листингов и полей, даже если запрашиваете одно значение.
 
-```python
-current = await data.current(assets=[asset], fields=["close"])
-history = await data.history(assets=[asset], fields=["close"], bar_count=20)
-```
+| Метод | Описание |
+| --- | --- |
+| [`await data.current`](#current) | Последние доступные значения на момент запроса. Возвращает таблицу Polars |
+| [`await data.history`](#history) | Предыдущие бары по каждому листингу. Для интервала времени используйте [`since`](#window) |
+| [`await data.returns`](#returns) | Доходность между первой и последней пригодными ценами окна. Возвращает словарь по листингам |
+| [`data.can_trade`](#can-trade) | Доступность торгов для каждого листинга. Возвращает `pandas.Series` |
+| [`await data.resolve_data_source`](#sources) | Выбор источника по имени, адресу или объекту |
+| [`data.last_bar_session`](#sessions) | Последняя известная дата наблюдения для инструмента |
+| [`data.has_stopped_trading`](#sessions) | Проверка, закончилась ли история до заданной сессии |
+| [`await data.current_contract`](#chain) | Контракт непрерывного фьючерса на дату симуляции |
+| [`await data.current_chain`](#chain) | Доступные контракты той же цепочки |
 
-## Текущие значения
+**Пример.** [Сравнить текущее и предыдущее закрытие двух акций](/language/strategy-language/examples#prices).
 
-### `await data.current(assets, fields, data_source=None)`
-
-Последние доступные значения на текущий момент симуляции.
-
-```python
-df = await data.current(
-    assets=[context.asset],
-    fields=["open", "high", "low", "close", "volume"],
-)
-
-close = df["close"][0]
-volume = df["volume"][0]
-```
-
-Для нескольких инструментов сопоставляйте строки по `sid`:
-
-```python
-df = await data.current(assets=context.stocks, fields=["close"])
-prices = dict(zip(df["sid"].to_list(), df["close"].to_list()))
-price = prices.get(context.stocks[0].sid)
-```
-
-## Исторические окна
-
-### `await data.history(assets, bar_count=None, frequency=timedelta(days=1), fields=None, data_source=None, since=None)`
-
-Окно, которое заканчивается **до** текущего бара, с поправкой на сплиты и дивиденды на текущий момент симуляции. Передайте ровно один из параметров `bar_count` или `since`:
-
-- `bar_count` — число строк. На барах это число сессий.
-- `since` — отрезок календарного времени, например `since=datetime.timedelta(days=90)`. Для событийных наборов данных обычно нужен именно он: тридцать раскрытий по одному тикеру могут растянуться на четыре года.
-
-```python
-import datetime
-
-hist = await data.history(
-    assets=[context.asset],
-    fields=["close"],
-    bar_count=50,
-    frequency=datetime.timedelta(days=1),
-)
-closes = hist["close"].to_numpy()
-sma_50 = closes.mean()
-```
-
-Окно не включает текущий бар, поэтому, если сигналу нужно текущее значение, прочитайте его отдельно:
-
-```python
-hist = await data.history(assets=[context.asset], fields=["close"], bar_count=19)
-current = await data.current(assets=[context.asset], fields=["close"])
-window = list(hist["close"]) + [current["close"][0]]
-```
-
-Запрашивайте столько баров, сколько нужно для разогрева всех индикаторов, и выходите, если окно короче:
-
-```python
-if len(hist) < 50:
-    return
-```
-
-## Доходность по набору инструментов
-
-### `await data.returns(assets, bar_count, field="close", data_source=None)`
-
-Доходность каждого инструмента за последние `bar_count` баров в виде `{листинг: last / first - 1}`. Одно чтение истории обслуживает весь набор. Листингов, по которым ответа нет — ещё не торгуются, нет данных, одни нули, — в результате просто нет.
-
-```python
-universe = await context.universe_symbols("IMOEX@MISX")
-momentum = await data.returns(assets=universe, bar_count=126)
-best = sorted(momentum, key=momentum.get, reverse=True)[:10]
-await context.rebalance({listing: 0.1 for listing in best})
-```
-
-## Поля
+## Поля рыночных данных {#fields}
 
 | Поле | Значение |
 | --- | --- |
-| `"open"`, `"high"`, `"low"`, `"close"` | Цены бара |
-| `"volume"` | Объём бара |
-| `"price"` | Последняя известная цена, если источник данных её поддерживает |
-| `"last_traded"` | Дата и время последней сделки, если источник данных их поддерживает |
+| `date` | Время бара в источнике. Сравните с `data.current_dt`, если для решения нужна свежая цена |
+| `sid` | Числовой идентификатор листинга. Сопоставляйте строки с `stock.sid` |
+| `open`, `high`, `low`, `close` | Открытие, максимум, минимум и закрытие бара |
+| `volume` | Объём торгов за бар |
+| `price` | Дополнительное поле цены, если его предоставляет источник |
 
-Собственные источники предоставляют свои поля. Источник указывается через `data_source`. Например, данные MOEX AlgoPack из zipfinam — объём агрессивных покупок против продаж (`disb`) и оборот (`val`):
+Для рыночных данных `current` и `history` возвращают `polars.DataFrame` со столбцами `date`, `sid` и запрошенными значениями. Порядок строк может отличаться от порядка листингов в запросе.
+
+## Текущие значения {#current}
+
+`await data.current(assets, fields, data_source=None)`
+
+Запрашивает значение на момент чтения у выбранного источника. Если свежей свечи нет, метод может вернуть последний доступный бар. Проверяйте метку `date`, если сигнал требует новой сделки. При отсутствии данных возможен пустой результат.
 
 ```python
-flow = await data.history(
-    assets=[context.sber],
-    fields=["disb", "val"],
-    bar_count=5,
-    data_source="algopack://eq/tradestats",
-)
+quotes = await data.current(context.stocks, ["close", "volume"])
+prices = {row["sid"]: row["close"] for row in quotes.iter_rows(named=True)}
+for stock in context.stocks:
+    close = prices.get(stock.sid)
+    if close is not None and close > 0:
+        print(stock.symbol, close)
 ```
 
-`data_source` также принимает подключённый набор данных или адрес вида `"hf://ZipLime/congress-trading/features"` — см. [«Данные на момент публикации»](/language/strategy-language/point-in-time-datasets). Расширения могут регистрировать собственные схемы адресов; схему `algopack://` для MOEX AlgoPack добавляет zipfinam.
+Для первой строки непустого фрейма используйте `quotes["close"][0]`. Метод `.iloc` доступен после преобразования `quotes.to_pandas()`.
 
-## Работа с Polars
+[Пример с проверкой времени и пустых значений](/language/strategy-language/examples#prices) сопоставляет цены по `sid` и записывает изменение по каждому листингу.
+
+## Историческое окно {#history}
+
+`await data.history(assets, bar_count=None, frequency=datetime.timedelta(days=1), fields=None, data_source=None, since=None)`
+
+Укажите ровно одно из двух ограничений. Если передать оба или пропустить оба, возникнет `ValueError`.
+
+- `bar_count` задаёт максимальное число баров **на инструмент** для рыночных данных. Истории может оказаться меньше.
+- `since` задаёт интервал календарного времени типа `datetime.timedelta`. Это удобно для публикаций с нерегулярными датами. Реализация окна зависит от источника.
+
+Правая граница исключена. Например, на минутном баре 10:05 при `frequency=timedelta(minutes=1)` последние три бара без пропусков — 10:02, 10:03 и 10:04. Значение за 10:05 запрашивается отдельно через `current`.
 
 ```python
+from datetime import timedelta
 import polars as pl
 
-hist = await data.history(assets=context.stocks, fields=["close", "volume"], bar_count=20)
-
-summary = hist.group_by("sid").agg(
+bars = await data.history(
+    assets=context.stocks,
+    bar_count=20,
+    frequency=timedelta(minutes=5),
+    fields=["close", "volume"],
+)
+summary = bars.group_by("sid").agg(
+    pl.col("close").count().alias("observations"),
     pl.col("close").mean().alias("mean_close"),
     pl.col("volume").sum().alias("total_volume"),
-)
+).filter(pl.col("observations") == 20)
 ```
 
-У фрейма Polars нет `.iloc`, `.loc`, `.at` и `.iat`. Используйте `df["close"][-1]`, `df["close"].to_numpy()`, `df["close"].mean()` или явно вызовите `.to_pandas()`.
+По умолчанию `frequency` равна одному дню даже в минутном бэктесте. При `fields=None` возвращаются доступные поля. Для более крупного интервала `history(bar_count=...)` группирует исходные бары отдельно по `sid`. Берутся первое открытие, максимум, минимум, последнее закрытие и сумма объёмов. Текущий укрупнённый интервал может быть неполным, поскольку отсечение происходит **до** группировки. См. [историю и таймфреймы](/language/writing-strategies/timeframes-and-history).
 
-## Фьючерсы
+### Окно по времени {#window}
 
-| Метод | Возвращает |
-| --- | --- |
-| `await data.current_contract(continuous_future)` | Контракт, который непрерывный фьючерс держит прямо сейчас, — его вы и заявляете |
-| `await data.current_chain(continuous_future)` | Активные контракты цепочки, ближайший первым |
-
-Непрерывный фьючерс — описание для чтения данных. Заявка по нему вызывает ошибку.
-
-## Доступность для торговли
-
-### `data.can_trade(assets)`
-
-Возвращает `Series` pandas из булевых значений с инструментами в индексе. Инструментом можно торговать, если он размещён и ещё не исключён из листинга или автоматически закрыт, не ограничен и его площадка открыта. Начиная с 2.11.0 площадка проверяется **по календарю самого листинга**: в дневном запуске — торговалась ли площадка в этот день, во внутридневном — открыта ли она в эту минуту. Подробнее — в разделе [«Площадки и календари»](/language/strategy-language/venues-and-calendars).
+У [источников публикаций](/language/strategy-language/point-in-time-datasets) передавайте `since` вместе с адресом или подключённым объектом. Для дневных котировок в стандартной симуляции используйте такой вариант.
 
 ```python
-tradeable = data.can_trade(context.stocks)
-open_now = [stock for stock in context.stocks if tradeable[stock]]
+from datetime import timedelta
+
+
+async def initialize(context):
+    context.stock = await context.symbol("SBER@MISX")
+
+
+async def handle_data(context, data):
+    venue = await data.resolve_data_source(None)
+    recent = await data.history(
+        [context.stock], fields=["close"], since=timedelta(days=10),
+        data_source=venue.data_source,
+    )
+    context.record(bars_in_ten_days=recent.height)
 ```
 
-`can_trade` — синхронный вызов, и он **не** проверяет наличие цены. Перед заявкой прочитайте цену через `data.current` и пропустите инструмент, если её нет или она равна нулю.
+В бэктесте `venue.data_source` указывает на источник котировок, по которому строится календарное окно. Для `current` и `history` с `bar_count` его можно опустить. Укажите положительный период. Обе границы окна `since` исключаются. При укрупнении интервала берётся последнее значение каждого поля. Если нужен суммарный объём, используйте `bar_count`.
 
-## Часы данных
+## Доходности {#returns}
 
-| Свойство | Возвращает |
+`await data.returns(assets, bar_count, field="close", data_source=None)`
+
+Читает одно окно `history` на стандартной дневной частоте, сортирует его по времени и оставляет положительные значения поля. Возвращает словарь `{листинг: последняя_цена / первая_цена - 1}`. Если у листинга меньше двух пригодных наблюдений, он пропускается. Пустой список или `bar_count < 2` дают `{}`.
+
+```python
+members = await context.universe_symbols("IMOEX@MISX")
+momentum = await data.returns(members, bar_count=21)
+leaders = sorted(momentum, key=momentum.get, reverse=True)[:5]
+```
+
+Для доходности за 20 полных интервалов нужны 21 цена и дополнительная проверка полноты окна. `returns` может посчитать результат и на более короткой истории.
+
+## Источники {#sources}
+
+`await data.resolve_data_source(data_source)` возвращает объект `DataSource`. У `current` и `history` аргумент `data_source` принимает следующие значения.
+
+| Аргумент | Как выбирается источник |
 | --- | --- |
-| `data.current_dt` | Текущие дата и время симуляции |
-| `data.current_session` | Метку текущей торговой сессии |
+| `None` | Основной источник рыночных данных |
+| Имя | Источник, доступный по имени в текущем запуске |
+| Объект `DataSource` | Используется напрямую и регистрируется по имени |
+| Адрес | При первом обращении подключается и кешируется на запуск. Примеры — `hf://...`, `dataset://...` и `algopack://...` при наличии соответствующего расширения |
+
+Примеры с `since`, датой публикации и разрешением конфликтов — в разделе [«Внешние наборы данных»](/language/strategy-language/point-in-time-datasets).
+
+Чтобы прочитать данные по инструменту, передавайте его листинг. Для таблицы статистики дополнительно укажите адрес в `data_source`. См. [цену и объём свечи](/language/strategy-language/finam-bars#bars) и [статистику сделок AlgoPack](/language/strategy-language/algopack#setup).
+
+## Доступность для торговли {#can-trade}
+
+`data.can_trade(assets)` синхронно возвращает **pandas.Series** с листингами в индексе. Проверяются границы листинга, дата автозакрытия, окончание данных, ограничения, переданные объекту `BarData`, и [календарь площадки](/language/strategy-language/venues-and-calendars). Входной список преобразуется во множество. Повторы удаляются, порядок может измениться. Сопоставляйте значения с листингами по индексу. Наличие положительной цены или объёма метод не проверяет.
+
+```python
+mask = data.can_trade(context.stocks)
+open_now = [stock for stock in context.stocks if mask.loc[stock]]
+```
+
+## Время и границы истории {#sessions}
+
+| Метод или свойство | Что возвращает |
+| --- | --- |
+| `data.current_dt` | Время симуляции без сдвига чтения перед открытием |
+| `data.current_session` | Метка сессии по календарю запуска, вне торговых минут используется направление `"next"` |
+| `data.last_bar_session(asset)` | Последняя известная дата бара по подключённым источникам или `None`, если её нельзя определить |
+| `data.has_stopped_trading(asset, session)` | `True` только для даты `session` строго позже известного последнего бара |
+| `context.data_delistings()` | Копия словаря обнаруженных движком окончаний истории с последними датами баров |
+
+<Warning>
+  Конец загруженной истории может быть связан с неполной выгрузкой. Используйте `last_bar_session` для диагностики покрытия. В сигнале на прошлую дату эта информация способна раскрыть будущее.
+</Warning>
+
+## Фьючерсная цепочка {#chain}
+
+`await data.current_contract(continuous_future, data_source=None)` возвращает текущий листинг или `None`. `await data.current_chain(continuous_future, data_source=None)` возвращает активные контракты. Для этих двух методов `data_source` — имя уже зарегистрированного источника. Подробности и [пример с двумя поставками](/language/strategy-language/continuous-futures#active) собраны в главе о фьючерсах.
+
+Выберите [ближайший контракт](/language/strategy-language/futures#front) и передайте его в `data.current`. Для сравнения сделок и открытого интереса используйте [`algopack://fo/tradestats` по контракту](/language/strategy-language/algopack#contract) и [`algopack://fo/futoi` по корню](/language/strategy-language/futures-open-interest).

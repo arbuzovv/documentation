@@ -1,0 +1,69 @@
+---
+title: "Синтаксис ZipLime"
+sidebarTitle: "Справочник Python API"
+description: "Справочник по Python для редактора стратегий на платформе Финама"
+---
+
+[Указатель методов](/language/strategy-language/context-api#methods) · [Первая стратегия](/language/strategy-language/overview#first-strategy) · [Фьючерсы](/language/strategy-language/futures#front)
+
+Откройте [«Бэктестинг»](https://ziplime.finam.ru/strategies/backtest), создайте стратегию и вставьте [пример](#example) в редактор кода. Данные Мосбиржи уже подключены. Выберите период и таймфрейм, затем нажмите **«Запуск»**.
+
+## Справочник по задачам {#api}
+
+| Задача | Что использовать |
+| --- | --- |
+| Объявить обработчики стратегии | [`initialize`, `handle_data`, `analyze`](/language/strategy-language/algorithm-file) |
+| Найти инструмент по тикеру | [`await context.symbol`](/language/strategy-language/context-api#symbol) |
+| Прочитать цену или историю | [`data.current`](/language/strategy-language/market-data#current), [`data.history`](/language/strategy-language/market-data#history) |
+| Выбрать фьючерс или склеить ряд | [`front_contract`](/language/strategy-language/futures#front), [`continuous_future`](/language/strategy-language/continuous-futures#rule) |
+| Прочитать данные Мосбиржи | [Свечи фьючерсов](/language/strategy-language/finam-bars#bars), [AlgoPack](/language/strategy-language/algopack), [FUTOI](/language/strategy-language/futures-open-interest) |
+| Изменить позицию | [`order_target`, `order_target_percent`, `rebalance`](/language/strategy-language/orders) |
+| Прочитать портфель и записать результат | [`context.portfolio`, `context.record`](/language/strategy-language/portfolio-and-recording) |
+| Запускать функцию по расписанию | [`schedule_function`](/language/strategy-language/scheduling-and-controls) |
+| Рассчитать индикатор | [`context.indicators`, `compute_signals`](/language/strategy-language/vectorized-signals) |
+
+## Минимальная стратегия {#example}
+
+Выберите дневные бары **1д**. Стратегия находит акцию Сбера один раз в `initialize`, затем на каждом баре читает цену закрытия и сохраняет её в `sber_close`.
+
+```python
+async def initialize(context):
+    context.sber = await context.symbol("SBER@MISX")
+
+
+async def handle_data(context, data):
+    bar = await data.current([context.sber], ["close"])
+    if not bar.is_empty():
+        context.record(sber_close=bar["close"][0])
+
+
+def analyze(context, perf):
+    print(perf.reindex(columns=["sber_close"]).tail())
+```
+
+В конце расчёта `analyze` выводит последние пять строк с ценой. Вкладки **«Заявки»** и **«Сделки»** останутся пустыми, поскольку пример только читает данные. Чтобы увидеть первую сделку, запустите [стратегию со скользящей средней](/language/strategy-language/overview#first-strategy).
+
+## Фьючерсы Мосбиржи {#futures}
+
+Для серии `Si` можно [выбирать контракт по дате](/language/strategy-language/futures#front) или [следить за активной поставкой и переносом позиции](/language/strategy-language/futures-example).
+
+- [Сравнить два срока и настроить перенос позиции](/language/strategy-language/continuous-futures)
+- [Рассчитать номинал и гарантийное обеспечение](/language/strategy-language/futures-margin)
+- [Прочитать открытый интерес по корню](/language/strategy-language/futures-open-interest)
+
+См. также [данные Финама и Мосбиржи](/language/strategy-language/zipfinam) и [часы торгов на срочном рынке](/language/strategy-language/venues-and-calendars#moscow).
+
+## Запуск и проверка {#run}
+
+| Раздел | Задача |
+| --- | --- |
+| [Запуск в редакторе](/language/introduction/install-and-run) | Выбрать период, размер бара и начальный капитал |
+| [Бэктест и результаты](/language/writing-strategies/backtesting) | Сопоставить сигнал с заявкой и исполнением |
+| [Ошибки и отладка](/language/writing-strategies/troubleshooting) | Разобраться, почему нет цен или сделок |
+| [Движок ZipLime](/language/introduction/engine-overview) | Посмотреть порядок обработки событий |
+| [Перенос стратегий](/language/migrating/overview) | Переписать стратегию с другой платформы |
+| [История изменений](/language/introduction/whats-new) | Сверить версии и параметры запуска |
+
+## Работа с платформой {#platform}
+
+[О платформе](/guide/getting-started/overview) · [Начало работы](/guide/getting-started/how-it-works) · [Создание стратегии](/guide/platform/three-levels) · [Запуск на счёте](/guide/platform/real-trading) · [Словарь](/guide/resources/glossary) · [Частые вопросы](/guide/resources/faq)

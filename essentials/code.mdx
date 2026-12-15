@@ -16,26 +16,24 @@ Ziplime использует событийную модель Zipline: движ
 
 ## Минимальный пример
 
-~~~python
+```python
 from ziplime.finance.execution import MarketOrder
 
 
 async def initialize(context):
-    context.asset = await context.symbol("SBER")
-    context.invested = False
+    context.stock = await context.symbol("SBER@MISX")
 
 
 async def handle_data(context, data):
-    if not context.invested:
-        await context.order_target_percent(
-            asset=context.asset,
-            target=1.0,
-            style=MarketOrder(),
-        )
-        context.invested = True
-~~~
+    stock = context.stock
+    if not data.can_trade([stock]).iloc[0] or context.get_open_orders(stock):
+        return
+    amount = await context.portfolio.get_exchange_asset_positions_amount(stock)
+    if amount == 0:
+        await context.order_target_percent(stock, 0.25, style=MarketOrder())
+```
 
-Имена функций и сигнатуры API не переводятся. Полный справочник находится в разделе [«Язык стратегий»](/language/strategy-language/overview).
+Пример проверяет позицию и открытые заявки перед отправкой. Исполнение отражается в портфеле после сделки. См. [правила исполнения](/language/strategy-language/orders) и раздел [«Язык стратегий»](/language/strategy-language/overview).
 
 <Warning>
   Пример показывает структуру алгоритма, а не готовую инвестиционную стратегию.

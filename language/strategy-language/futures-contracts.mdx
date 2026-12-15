@@ -1,0 +1,62 @@
+---
+title: "6.1. Сроки и спецификация контракта"
+description: "Как найти поставки Si, посмотреть даты экспирации, шаг цены и множитель прямо в стратегии"
+---
+
+Листинг `contract` определяет, по какому тикеру читать свечи и выставлять заявки. В `contract.asset` содержится спецификация поставки.
+
+## Как проверить активный контракт {#check}
+
+Вставьте код в редактор [«Бэктестинга»](https://ziplime.finam.ru/strategies/backtest). Выберите дневные бары и период в несколько месяцев. При первой доступной поставке и после каждой смены тикера стратегия выведет его параметры. Заявок в примере нет.
+
+```python
+async def initialize(context):
+    context.si = await context.continuous_future("Si@RTSX", roll_before_days=7)
+    context.last_sid = None
+
+
+async def handle_data(context, data):
+    contract = await data.current_contract(context.si)
+    if contract is None or contract.sid == context.last_sid:
+        return
+    spec = contract.asset
+    print(data.current_dt, contract.symbol, spec.expiration_date,
+          contract.auto_close_date, spec.tick_size, spec.multiplier)
+    context.record(ticker=contract.symbol, tick=spec.tick_size,
+                   multiplier=spec.multiplier)
+    context.last_sid = contract.sid
+```
+
+Сравните `expiration_date` и `auto_close_date`. Первая дата нужна для `front_contract`, вторая — для [календарного перехода](/language/strategy-language/continuous-futures#roll). Разные даты могут дать разные тикеры на одном баре.
+
+## Как посмотреть остальные сроки {#import}
+
+Добавьте в `initialize` вывод цепочки. По датам начала торгов и экспирации проверьте, покрывает ли поставка период бэктеста.
+
+```python
+chain = await context.futures_chain("Si", mic="RTSX")
+for item in chain:
+    print(item.symbol, item.asset.first_traded, item.asset.expiration_date)
+```
+
+Для сравнения поставок на конкретном баре используйте [`await data.current_chain(context.si)`](/language/strategy-language/continuous-futures#active). Полный список может содержать уже истёкшие и ещё не торгующиеся контракты.
+
+## Поля контракта {#spec}
+
+| Поле | Для чего нужно |
+| --- | --- |
+| `root_symbol`, `root_asset` | Поиск цепочки, расчёт по корню и запрос FUTOI |
+| `start_date`, `first_traded`, `end_date` | Границы жизни и начало торгов |
+| `expiration_date` | Срок, по которому выбирает `front_contract` |
+| `auto_close_date` | Дата автоматического закрытия. Календарная склейка использует эту дату у листинга |
+| `notice_date` | Дата уведомления для поставочного контракта |
+| `settlement_type`, `is_deliverable` | Способ расчёта и признак поставки |
+| `tick_size`, `multiplier` | Шаг цены и множитель для пересчёта движения котировки в денежную сумму |
+| `margin_currency` | Валюта гарантийного обеспечения |
+| `listing.quote.asset_name` | Код валюты котировки. Может отличаться от валюты обеспечения |
+
+## Если нет свечей {#bars}
+
+1. Для корня `Si` проверьте регистр и код `RTSX`. У отдельной поставки своя дата начала и окончания торгов.
+2. Сравните `contract.symbol` с тикером в **«Сделках»**. После перехода активная поставка и ещё открытая позиция могут временно различаться.
+3. Для конкретного листинга проверьте [время последней свечи](/language/strategy-language/finam-bars#bars) и `data.can_trade([contract]).iloc[0]`. Для расчёта индикатора через несколько сроков используйте [историю непрерывной серии](/language/strategy-language/continuous-futures#history).

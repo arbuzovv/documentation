@@ -1,172 +1,100 @@
 ---
-title: "Пайплайны"
-description: "Расчёт кросс-секционных факторов и фильтров для выбора набора инструментов"
+title: "9.1. Pipeline и факторы"
+description: "Синтаксис Pipeline для переноса кода и расчёт факторов в стандартной симуляции 2.12.0"
 ---
 
-Пайплайны — расширенный механизм расчёта кросс-секционных факторов и фильтров по множеству инструментов до запуска торговой логики. Они подходят для отбора набора инструментов, ранжирования и факторных стратегий.
+<Warning>
+  Методы Pipeline нужны для чтения и переноса старых стратегий. В движке 2.12.0 при обращении к `pipeline_output` возможны `KeyError` и `AttributeError`. Для новой стратегии используйте пример с `context.indicators` ниже.
+</Warning>
 
-Поддержка пайплайнов зависит от настройки подходящих загрузчиков данных. Стандартный путь запуска подключает ценовые данные для `EquityPricing`; для пользовательских наборов данных нужны собственные загрузчики.
+## Расчёт фактора в обычном запуске {#liquidity}
 
-## Основной принцип
-
-1. Создайте объект `Pipeline`.
-2. Подключите его в `initialize`.
-3. Получите результат после инициализации — обычно в `before_trading_start`.
-4. Используйте результат для выбора инструментов или целевых весов.
+Для каждого дня рассчитаем средний оборот за 20 баров и ранг каждого инструмента в группе. `.over("date")` задаёт сравнение на одном баре. В этом варианте [векторные индикаторы](/language/strategy-language/vectorized-signals) используют данные текущего бара включительно.
 
 ```python
-from ziplime.pipeline import Pipeline
-from ziplime.pipeline.data import EquityPricing
-from ziplime.pipeline.terms.factors import SimpleMovingAverage
+import polars as pl
 
-
-def make_pipeline():
-    sma_20 = SimpleMovingAverage(
-        inputs=[EquityPricing.close],
-        window_length=20,
-    )
-    return Pipeline(columns={"sma_20": sma_20})
+WARMUP = 20
 
 
 async def initialize(context):
-    context.attach_pipeline(make_pipeline(), "signals")
+    context.universe = await context.symbols("SBER@MISX", "GAZP@MISX", "LKOH@MISX")
+    context.indicators(
+        turnover=(pl.col("close") * pl.col("volume")).rolling_mean(20),
+        liquidity_rank=pl.col("turnover").rank(descending=True).over("date"),
+    )
 
 
-async def before_trading_start(context, data):
-    context.signals = context.pipeline_output("signals")
+async def handle_data(context, data):
+    if context.signals.is_ready("liquidity_rank"):
+        ranks = context.signals["liquidity_rank"].value
+        context.record(liquid_names=int((ranks <= 2).sum()))
 ```
 
-## Создание пайплайна
+При равенстве значений ранг может быть дробным. Для отбора по предыдущим закрытым барам используйте `.shift(1)` после `.rolling_mean(20)`.
+
+## Создание Pipeline
+
+`Pipeline(columns=None, screen=None, domain=GENERIC)` описывает вычисления. `columns` сопоставляет имена вычисляемым столбцам, `screen` оставляет подходящие инструменты, `domain` определяет область расчёта.
 
 ```python
 from ziplime.pipeline import Pipeline
+from ziplime.pipeline.data import EquityPricing
+from ziplime.pipeline.terms.factors import AverageDollarVolume, Returns, SimpleMovingAverage
 
-pipe = Pipeline(
-    columns={
-        "close": EquityPricing.close.latest,
-        "volume": EquityPricing.volume.latest,
-    }
-)
-```
-
-Столбцы можно добавить и после создания объекта:
-
-```python
-pipe = Pipeline()
-pipe.add(EquityPricing.close.latest, "close")
-pipe.add(EquityPricing.volume.latest, "volume")
-```
-
-## Фильтры screen
-
-Параметр `screen` определяет, какие инструменты попадут в результат.
-
-```python
-from ziplime.pipeline.terms.factors import AverageDollarVolume
-
-adv = AverageDollarVolume(window_length=20)
-screen = adv.top(100)
-
-pipe = Pipeline(
-    columns={"adv": adv},
-    screen=screen,
-)
-```
-
-Для инструментов MOEX фактор `AverageDollarVolume` отражает средний денежный объём в валюте котировки — как правило, в рублях. Имя класса остаётся неизменным как часть API.
-
-Фильтр также можно задать после создания пайплайна:
-
-```python
-pipe.set_screen(screen, overwrite=True)
-```
-
-## Примеры распространённых факторов
-
-### Последние значения OHLCV
-
-```python
-pipe = Pipeline(columns={
-    "close": EquityPricing.close.latest,
-    "volume": EquityPricing.volume.latest,
-})
-```
-
-### Скользящая средняя
-
-```python
-from ziplime.pipeline.terms.factors import SimpleMovingAverage
-
-sma_50 = SimpleMovingAverage(
-    inputs=[EquityPricing.close],
-    window_length=50,
-)
-```
-
-### Доходность
-
-```python
-from ziplime.pipeline.terms.factors import Returns
-
-returns_20 = Returns(window_length=20)
-```
-
-### Средний денежный объём
-
-```python
-from ziplime.pipeline.terms.factors import AverageDollarVolume
-
-adv_20 = AverageDollarVolume(window_length=20)
-```
-
-## Ранжирование и фильтрация
-
-Факторы поддерживают, в частности, следующие методы:
-
-| Метод | Значение |
-| --- | --- |
-| `factor.top(N)` | Оставить N инструментов с наибольшим значением фактора |
-| `factor.bottom(N)` | Оставить N инструментов с наименьшим значением фактора |
-| `factor.percentile_between(min, max)` | Оставить инструменты внутри заданного диапазона процентилей |
-| `factor.rank()` | Ранжировать инструменты по значению |
-| `factor.zscore()` | Рассчитать кросс-секционную z-оценку |
-| `factor.demean()` | Вычесть кросс-секционное среднее |
-
-Пример:
-
-```python
+turnover = AverageDollarVolume(window_length=20)
 momentum = Returns(window_length=60)
-liquid = AverageDollarVolume(window_length=20).top(500)
-top_momentum = momentum.top(50, mask=liquid)
-
+liquid = turnover.top(100)
 pipe = Pipeline(
-    columns={"momentum": momentum},
-    screen=top_momentum,
+    columns={"turnover": turnover, "momentum": momentum},
+    screen=momentum.top(10, mask=liquid),
 )
+pipe.add(SimpleMovingAverage(inputs=[EquityPricing.close], window_length=20), "ma20")
 ```
 
-## Получение результата пайплайна
+| Вызов | Назначение |
+| --- | --- |
+| `pipe.add(term, name, overwrite=False)` | Добавляет столбец, например `EquityPricing.volume.latest`. Для замены передайте `overwrite=True` |
+| `pipe.remove(name)` | Удаляет и возвращает столбец |
+| `pipe.set_screen(screen, overwrite)` | Устанавливает фильтр. Параметр `overwrite` обязателен |
+| `pipe.columns`, `pipe.screen` | Текущие столбцы и фильтр |
+| `pipe.show_graph(format="svg")` | Граф зависимостей в `svg`, `png` или `jpeg` |
 
-Метод `context.pipeline_output(name)` доступен после инициализации.
+## Регистрация и чтение {#registration}
 
-```python
-async def before_trading_start(context, data):
-    output = context.pipeline_output("signals")
-    context.todays_assets = list(output.index)
-```
+Эти вызовы предназначены для окружения с настроенным движком Pipeline и корректными метками сессий. Оба выполняются синхронно.
 
-Тип результата определяется движком пайплайна и выбранным загрузчиком. На путях, совместимых с Zipline, это pandas DataFrame с индексом по инструментам текущей сессии.
+- `context.attach_pipeline(pipeline, name, chunks=None, eager=True)` регистрирует и возвращает пайплайн в `initialize`. Повтор имени вызывает `DuplicatePipelineName`. `chunks` — размер блока или итератор размеров. По умолчанию первый размер равен 5, последующие — 126.
+- `context.pipeline_output(name)` читает таблицу pandas по инструментам текущей сессии. До окончания `initialize` возникает `PipelineOutputDuringInitialize`, для неизвестного имени — `NoSuchPipeline`. При `eager=True` движок запрашивает результат перед `before_trading_start`. `eager=False` откладывает расчёт до обращения.
+- `context.run_pipeline(pipeline, start_session, chunksize)` — служебный расчёт блока. При успешном выполнении возвращает таблицу и последнюю сессию блока.
 
-## Пользовательские факторы
+Для результата используйте собственный атрибут, например `context.selection`. Имя `context.signals` занято панелью векторных сигналов.
 
-Используйте `CustomFactor` для расчётов, которых нет среди встроенных факторов.
+## Методы Factor
+
+`mask` задаёт подмножество для вычисления, `groupby` — классификатор групп.
+
+| Методы | Результат |
+| --- | --- |
+| `top(N, mask=None, groupby=None)`, `bottom(N, mask=None, groupby=None)` | Фильтр верхних или нижних N значений |
+| `rank(method="ordinal", ascending=True, mask=None, groupby=None)` | Порядковый ранг для каждого инструмента |
+| `percentile_between(min_percentile, max_percentile, mask=None)` | Фильтр по границам процентилей от 0 до 100 |
+| `demean(mask=None, groupby=None)`, `zscore(mask=None, groupby=None)` | Центрирование и стандартизация |
+| `winsorize(min_percentile, max_percentile, mask=None, groupby=None)` | Замена крайних значений границами квантилей. Границы задаются долями от 0 до 1 |
+| `quantiles(bins, mask=None)`, `quartiles(mask=None)`, `quintiles(mask=None)`, `deciles(mask=None)` | Разбиение на группы |
+| `isnan()`, `notnan()`, `isfinite()` | Фильтры пропущенных и конечных значений |
+| `clip(min_bound, max_bound, mask=None)` | Ограничение числового диапазона |
+| `pearsonr(target, correlation_length, mask=None)`, `spearmanr(target, correlation_length, mask=None)` | Скользящая корреляция с другим рядом |
+| `linear_regression(target, regression_length, mask=None)` | Скользящая линейная регрессия |
+
+## Собственный фактор
+
+Подкласс `CustomFactor` задаёт входные поля и длину окна. Метод `compute` заполняет массив `out` для текущей даты. В примере вычисляется размах цен закрытия отдельно для каждого инструмента.
 
 ```python
 import numpy as np
-
-from ziplime.pipeline import CustomFactor
+from ziplime.pipeline import CustomFactor, Pipeline
 from ziplime.pipeline.data import EquityPricing
-
 
 class CloseRange(CustomFactor):
     inputs = [EquityPricing.close]
@@ -174,24 +102,6 @@ class CloseRange(CustomFactor):
 
     def compute(self, today, assets, out, close):
         out[:] = np.nanmax(close, axis=0) - np.nanmin(close, axis=0)
-```
 
-Добавьте фактор в пайплайн:
-
-```python
 pipe = Pipeline(columns={"close_range": CloseRange()})
 ```
-
-## Когда использовать пайплайны
-
-Используйте пайплайны, если:
-
-- Нужен ежедневно ранжируемый набор инструментов.
-- Один и тот же кросс-секционный фактор рассчитывается для множества инструментов.
-- Ресурсоёмкую логику отбора инструментов нужно вынести из `handle_data`.
-
-Обращайтесь напрямую к `data.current` и `data.history`, если:
-
-- Стратегия торгует небольшим фиксированным набором инструментов.
-- Сигнал прост и рассчитывается отдельно для каждого инструмента.
-- Кросс-секционное ранжирование не требуется.

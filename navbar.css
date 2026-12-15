@@ -1,0 +1,224 @@
+/* Общая шапка платформы. Разметку ссылок и мобильное меню создаёт Mintlify. */
+#navbar,
+nav:has(.navbar-link) {
+  --zip-surface: #f6f5ff;
+  --zip-ink: 31 23 54;
+  --zip-muted: rgb(var(--zip-ink) / 56%);
+}
+
+.dark #navbar,
+.dark nav:has(.navbar-link) {
+  --zip-surface: #0b0a10;
+  --zip-ink: 242 240 255;
+}
+
+#navbar #navbar-transition {
+  background: var(--zip-surface);
+  border-color: rgb(var(--zip-ink) / 8%);
+}
+
+#navbar #navbar-transition + div {
+  max-width: none;
+}
+
+#navbar div:has(> div > div > #search-bar-entry) {
+  padding-inline: 12px;
+}
+
+#navbar .nav-logo {
+  height: 52px;
+}
+
+/* Сейчас у справочника один язык. */
+#navbar #localization-select-trigger {
+  display: none;
+}
+
+#navbar .navbar-link a,
+#navbar :is(#search-bar-entry, #theme-preference-menu-trigger) {
+  color: var(--zip-muted);
+  transition: color 150ms;
+}
+
+:is(#navbar, nav) .navbar-link a[href^="https://docs.ziplime.ru/"],
+#navbar .navbar-link a:is(:hover, :focus-visible),
+#navbar :is(#search-bar-entry, #theme-preference-menu-trigger):is(:hover, :focus-visible, [aria-expanded="true"]) {
+  color: rgb(var(--zip-ink));
+}
+
+#navbar #theme-preference-menu-trigger {
+  width: 40px;
+  height: 40px;
+}
+
+#navbar #theme-preference-menu-trigger svg,
+#navbar #search-bar-entry svg,
+#navbar .navbar-link svg {
+  width: 20px;
+  height: 20px;
+  color: inherit;
+}
+
+#navbar :is(a, button):focus-visible {
+  outline: 2px solid #887df0;
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+
+#navbar div:has(> nav) {
+  display: flex;
+  position: static;
+  flex: none;
+  grid-column: 2;
+  margin: 0;
+}
+
+#navbar nav,
+#navbar .navbar-link {
+  margin: 0;
+}
+
+#navbar .navbar-link a {
+  height: 64px;
+  padding-inline: 12px;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+}
+
+/* Центр меню совпадает с центром окна независимо от ширины логотипа. */
+@media (min-width: 38rem) {
+  #navbar div:has(> div > #search-bar-entry) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+}
+
+/* В компактной шапке Mintlify дублирует ссылки в выпадающем меню. */
+@media (width < 64rem) {
+  #navbar .navbar-link:has(svg) {
+    display: none;
+  }
+
+  #navbar div:has(> #theme-preference-menu-trigger) {
+    position: absolute;
+    right: 92px;
+  }
+
+  #navbar div:has(> #search-bar-entry-mobile) {
+    justify-self: end;
+    gap: 6px;
+  }
+
+  #navbar #search-bar-entry-mobile,
+  #navbar #search-bar-entry-mobile + button {
+    width: 40px;
+    height: 40px;
+  }
+
+  #navbar #search-bar-entry-mobile + button {
+    background: #7863f6;
+    border-radius: 3px;
+  }
+
+  #navbar #search-bar-entry-mobile + button svg,
+  #navbar #search-bar-entry-mobile + button::after {
+    display: none;
+  }
+
+  #navbar #search-bar-entry-mobile + button::before {
+    content: "";
+    width: 15px;
+    height: 1.5px;
+    background: white;
+    box-shadow: 0 -4px white, 0 4px white;
+  }
+}
+
+@media (width < 38rem) {
+  #navbar nav {
+    display: none;
+  }
+}
+
+@media (width < 44rem) {
+  #navbar .nav-logo {
+    height: 44px;
+  }
+
+  #navbar .navbar-link a {
+    padding-inline: 8px;
+  }
+}
+
+@media (min-width: 64rem) {
+  /* Сохраняем штатные кнопки поиска и выбора темы с их клавиатурными командами. */
+  #navbar div:has(> #search-bar-entry),
+  #navbar div:has(> #theme-preference-menu-trigger),
+  #navbar .navbar-link:has(svg) {
+    position: absolute;
+    top: calc(50% - 20px);
+    margin: 0;
+  }
+
+  #navbar .navbar-link:has(a[href^="/guide/"]) { right: 240px; }
+  #navbar .navbar-link:has(a[href^="mailto:"]) { right: 192px; }
+  #navbar div:has(> #theme-preference-menu-trigger) { right: 144px; }
+  #navbar div:has(> #search-bar-entry) { right: 96px; }
+  #navbar .navbar-link:has(a[href$="/home"]) { right: 0; }
+
+  #navbar .navbar-link a:has(svg),
+  #navbar #search-bar-entry {
+    justify-content: center;
+    padding: 0;
+    width: 40px;
+    height: 40px;
+    background: none;
+    box-shadow: none;
+    filter: none;
+  }
+
+  #navbar .navbar-link svg {
+    background-color: currentColor;
+    mask-size: contain;
+  }
+
+  #navbar .navbar-link a[href$="/home"] {
+    width: 88px;
+    font-size: 12px;
+    font-weight: 500;
+  }
+
+  #navbar .navbar-link a[href$="/home"] svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  #navbar #search-bar-entry > span,
+  #navbar #search-bar-entry > div > div {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  /* Подписи к значкам остаются доступны с клавиатуры и для скринридеров. */
+  #navbar .navbar-link a:has(svg):not([href$="/home"]) span {
+    position: absolute;
+    top: calc(100% + 2px);
+    width: max-content;
+    padding: 5px 10px;
+    border-radius: 6px;
+    background: rgb(var(--zip-ink));
+    color: var(--zip-surface);
+    font-size: 12px;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 150ms;
+  }
+
+  #navbar .navbar-link a:has(svg):is(:hover, :focus-visible) span {
+    opacity: 1;
+  }
+}

@@ -1,0 +1,73 @@
+---
+title: "6.4. Открытый интерес FUTOI"
+description: "Как прочитать через zipFinam позиции физлиц и юрлиц по корню фьючерса и избежать двойного счёта"
+---
+
+В `algopack://fo/futoi` позиции относятся ко всему корню, например `Si`. В `data.history` передайте **листинг конкретной поставки**. zipFinam получит корень из `listing.asset.root_symbol` и вернёт ряд с `sid` запрошенного листинга.
+
+Если запросить сразу `SiM4` и `SiU4`, обеим поставкам будут соответствовать одни и те же данные по `Si` с разными `sid`. Суммирование удвоит результат. Для анализа по корню достаточно одной поставки на дату. Для сравнения объёмов по отдельным срокам используйте рыночные свечи или [`algopack://fo/tradestats`](/language/strategy-language/algopack).
+
+## Поля {#fields}
+
+Для каждой группы доступны колонки с суффиксом `_fiz` для физических лиц и `_yur` для юридических. У дневного ряда берётся последний снимок.
+
+| Физические лица | Юридические лица | Значение |
+| --- | --- | --- |
+| `pos_fiz` | `pos_yur` | Чистая позиция |
+| `pos_long_fiz` | `pos_long_yur` | Длинная позиция |
+| `pos_short_fiz` | `pos_short_yur` | Короткая позиция со знаком минус |
+| `pos_long_num_fiz` | `pos_long_num_yur` | Число участников с длинной позицией |
+| `pos_short_num_fiz` | `pos_short_num_yur` | Число участников с короткой позицией |
+
+При `pos_long_fiz=130` и `pos_short_fiz=-90` чистая позиция равна `130 + (−90) = 40`. Чтобы нормировать разность, разделите её на сумму модулей позиций. В этом случае получается `40 / 220 ≈ 0,1818`.
+
+## Пример для стратегии {#example}
+
+Выберите дневные бары и период, за который доступна статистика [MOEX AlgoPack](/language/strategy-language/algopack#setup). Стратегия берёт действующую поставку `Si`, записывает последнее опубликованное значение по корню и не отправляет заявок.
+
+```python
+import zipfinam
+
+
+async def initialize(context):
+    context.si = await context.continuous_future("Si@RTSX", roll_before_days=7)
+
+
+async def handle_data(context, data):
+    context.record(ticker=None, retail_net=None, retail_share=None, company_net=None)
+    contract = await data.current_contract(context.si)
+    if contract is None:
+        return
+    fields = ["pos_long_fiz", "pos_short_fiz", "pos_yur"]
+    rows = await data.history(
+        assets=[contract], fields=fields, bar_count=5,
+        data_source="algopack://fo/futoi",
+    )
+    if rows is None or rows.is_empty() or not set(fields).issubset(rows.columns):
+        return
+    valid = rows.drop_nulls(fields).sort("date")
+    if valid.is_empty():
+        return
+    last = valid.row(-1, named=True)
+    long_qty = last["pos_long_fiz"]
+    short_qty = abs(last["pos_short_fiz"])
+    total = long_qty + short_qty
+    if total > 0:
+        context.record(
+            ticker=contract.symbol,
+            retail_net=long_qty - short_qty,
+            retail_share=(long_qty - short_qty) / total,
+            company_net=last["pos_yur"],
+        )
+
+
+def analyze(context, perf):
+    print(perf.reindex(columns=["ticker", "retail_net", "retail_share", "company_net"]).tail())
+```
+
+## Если данные не пришли {#empty}
+
+- Укажите рынок `fo`. Короткий адрес `algopack://futoi` по умолчанию выбирает рынок акций и не подходит для этой таблицы.
+- Проверьте, что `contract.asset` имеет тип `FuturesContract` и корень записан в правильном регистре. `Si` и `SI` — разные значения.
+- Объект `ContinuousFuture` сначала преобразуйте в листинг через `await data.current_contract(cf)`. Акции и листинги посторонних площадок источник пропускает.
+- Убедитесь, что для даты уже есть опубликованная строка. Для пятиминутных снимков используйте `algopack://fo/futoi/5min`. [Время доступности и отчёт источника](/language/strategy-language/algopack#publication) помогут отличить задержку от пропуска инструмента.

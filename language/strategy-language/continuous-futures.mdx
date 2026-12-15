@@ -1,0 +1,105 @@
+---
+title: "6.2. Склейка и перенос позиции"
+description: "Параметры continuous_future, активный контракт, корректировка истории и поведение заявок"
+---
+
+В `initialize` создайте правило выбора контракта один раз. В `handle_data` спрашивайте движок, какая поставка действует сейчас. Для одной и той же цепочки можно читать непрерывную историю и отдельно смотреть фактические цены контрактов.
+
+## Правило выбора {#rule}
+
+`await context.continuous_future(root_symbol_str, offset=0, roll="calendar", adjustment="mul", mic=None, roll_before_days=7)`
+
+| Параметр | Значение |
+| --- | --- |
+| `root_symbol_str`, `mic` | Корень и биржа. Записи `"Si@RTSX"` и `"Si", mic="RTSX"` задают одну цепочку |
+| `offset` | `0` — основной контракт по выбранному правилу, `1` — следующий за ним |
+| `roll` | `"calendar"` — по дате автоматического закрытия, `"volume"` — с учётом объёма |
+| `roll_before_days` | По умолчанию семь календарных дней до `auto_close_date`. При `None` используется правило источника данных |
+| `adjustment` | `"mul"`, `"add"` или `None`. Меняет старые цены при чтении истории |
+
+Результат — `ContinuousFuture` с собственным `sid`. Если для корня нет поставок, возникает `RootSymbolNotFound`. Сверьте регистр корня и площадку, затем [проверьте цепочку](/language/strategy-language/futures-contracts#check).
+
+## Активная поставка и кривая {#active}
+
+`await data.current_contract(continuous_future, data_source=None)` возвращает текущий листинг или `None`. `await data.current_chain(continuous_future, data_source=None)` возвращает список действующих поставок начиная с выбранной. Если выбрать нечего, список пуст. Для обоих методов `data_source` — имя подключённого источника.
+
+В примере `near` и `far` относятся к разным срокам одного корня. Чтобы сравнить цены, берём оба листинга на одну и ту же отметку времени.
+
+```python
+import math
+
+
+async def initialize(context):
+    context.si = await context.continuous_future("Si@RTSX", roll_before_days=7)
+
+
+async def handle_data(context, data):
+    chain = await data.current_chain(context.si)
+    context.record(near=None, far=None, spread=None)
+    if len(chain) < 2:
+        return
+    near, far = chain[:2]
+    bars = await data.current([near, far], ["close"])
+    if bars.is_empty():
+        return
+    quotes = {row["sid"]: row for row in bars.iter_rows(named=True)}
+    first, second = quotes.get(near.sid), quotes.get(far.sid)
+    if not first or not second or first["date"] != second["date"]:
+        return
+    a, b = first["close"], second["close"]
+    if a is None or b is None or not (math.isfinite(a) and math.isfinite(b)):
+        return
+    context.record(near=near.symbol, far=far.symbol, spread=b - a)
+
+
+def analyze(context, perf):
+    print(perf.reindex(columns=["near", "far", "spread"]).to_string())
+```
+
+Запустите код на дневных барах за несколько месяцев. Сравните цены ближайшей и следующей поставок на одной дате. Если доступна только одна поставка, разность вычислить нельзя.
+
+## Срок перехода {#roll}
+
+- `roll="calendar"` исключает поставку, когда дата симуляции плюс `roll_before_days` достигает её `auto_close_date`.
+- `roll="volume"` применяет тот же предельный срок. Раньше этого срока возможен переход на следующую доступную поставку, если её объём за предыдущую завершённую сессию положителен и строго больше объёма текущей. При равенстве объёмов смены по объёму нет.
+- `front_contract` проверяет `expiration_date`. Поэтому при одинаковом числе дней он может выбрать другую поставку. [Сравните два правила на одном баре](/language/strategy-language/futures-example#result).
+
+## История непрерывной серии {#history}
+
+```python
+cf = context.si
+history = await data.history([cf], bar_count=20, fields=["close", "volume"])
+active = await data.current_contract(cf)
+if active is not None:
+    actual = await data.current([active], ["close"])
+```
+
+История собирается из отрезков по поставкам. На переходе движок сопоставляет цены в общей части истории и пересчитывает более ранние отрезки к уровню последнего. Пусть на общей дате старый контракт стоил 100, новый — 110. Тогда историческая цена 80 примет следующие значения.
+
+| `adjustment` | Формула | Результат |
+| --- | --- | --- |
+| `"mul"` | `80 × (110 / 100)` | 88 |
+| `"add"` | `80 + (110 − 100)` | 90 |
+| `None` | Без поправки | 80 |
+
+Объём не корректируется. Если нет общей цены или старая цена равна нулю при `"mul"`, проверьте предупреждения о склейке. Для анализа конкретной сделки используйте цены листинга и отчёт об исполнении.
+
+## Заявка и позиция {#orders}
+
+```python
+from ziplime.finance.execution import MarketOrder
+
+cf = context.si
+current = await data.current_contract(cf)
+if current is not None and data.can_trade([current]).iloc[0]:
+    held = await context.portfolio.get_asset_positions_amount(cf)
+    if held == 0 and not context.get_open_orders(current):
+        await context.order_target(cf, 1, style=MarketOrder())
+```
+
+- Шесть методов `order*` и `rebalance` разрешают `cf` в действующий контракт. Если активной поставки нет, одиночная заявка вернёт `None`.
+- Когда активная поставка меняется, перед `handle_data` движок запрашивает фактическую позицию в старом контракте. Для ненулевой позиции он выставляет две рыночные заявки на закрытие старого и открытие такого же количества новых контрактов.
+- Исполнение каждой заявки зависит от доступности баров и объёма. Учитывайте расходы на обе сделки. Если исполнение происходит на следующем баре, в портфеле ещё может оставаться старая поставка.
+- `get_asset_positions_amount(cf)` суммирует позиции по корню и MIC, включая разные сроки. Противоположные позиции могут дать в сумме ноль. Чтобы увидеть каждую из них, запросите количество по конкретному листингу.
+
+Не дублируйте автоматический перенос встречными заявками. Если стратегия сама управляет двумя сроками, отправляйте заявки напрямую по листингам. [Проверьте перенос в отчёте](/language/strategy-language/futures-example#result).

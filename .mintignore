@@ -5,3 +5,10 @@
 # Draft content
 drafts/
 *.draft.mdx
+
+# Developer tooling outside the platform user guide
+development.mdx
+language/introduction/local-mcp.mdx
+
+# Local reference checkout, including its own documentation
+source_of_library/

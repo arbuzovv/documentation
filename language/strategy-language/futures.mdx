@@ -1,0 +1,72 @@
+---
+title: "6. Фьючерсы"
+description: "Как выбрать контракт, прочитать цепочку, задать число контрактов и проверить перенос позиции"
+---
+
+На платформе ZipLime можно работать с фьючерсами Московской биржи. Для выбора ближайшего контракта укажите корень серии, например `Si`, и площадку `RTSX`. Если стратегия должна сама переходить на следующий срок, используйте [непрерывный фьючерс](/language/strategy-language/continuous-futures).
+
+## Ближайший контракт {#front}
+
+В этом примере стратегия на каждом баре выбирает контракт, до экспирации которого осталось больше семи календарных дней. Тикер и цену закрытия она записывает в отчёт. Заявок пример не выставляет.
+
+```python
+async def initialize(context):
+    context.root = "Si"
+
+
+async def handle_data(context, data):
+    front = await context.front_contract(context.root, mic="RTSX", roll_before_days=7)
+    if front is None or not data.can_trade([front]).iloc[0]:
+        return
+    bar = await data.current([front], ["close"])
+    if not bar.is_empty() and bar["close"][0] is not None:
+        context.record(front_symbol=front.symbol, front_close=bar["close"][0])
+```
+
+`await context.front_contract(root_symbol, roll_before_days=0, mic=None)` выбирает первый контракт с `expiration_date` **строго позже** даты расчёта плюс `roll_before_days`. Равенство уже исключает контракт. Если подходящего срока нет, результат равен `None`.
+
+Метод выбирает срок независимо от наличия свечей и даты первой сделки. `can_trade` проверяет доступность торгов. Время последней цены смотрите в `bar["date"]`. При работе с отдельными листингами закрытие старой позиции остаётся за стратегией. Для автоматического переноса направляйте заявку [по непрерывному фьючерсу](/language/strategy-language/continuous-futures#orders).
+
+## Какой метод выбрать {#methods}
+
+| Задача | Метод или раздел |
+| --- | --- |
+| Найти конкретную поставку для заявки | [`futures_symbol`](#listing) |
+| Посмотреть спецификацию | [`future_symbol`](#listing) |
+| Перебрать все сроки | [`futures_chain`](#chain) |
+| Выбрать ближайший по экспирации | [`front_contract`](#front) |
+| Читать склеенную историю и переносить позицию автоматически | [`continuous_future`](/language/strategy-language/continuous-futures) |
+| Получить текущий контракт и следующие поставки | [`current_contract` и `current_chain`](/language/strategy-language/continuous-futures#active) |
+| Рассчитать число контрактов и обеспечение | [Номинал, ГО и комиссии](/language/strategy-language/futures-margin) |
+| Узнать позиции физлиц и юрлиц по серии | [Открытый интерес FUTOI](/language/strategy-language/futures-open-interest) |
+
+[Посмотрите спецификацию активного контракта](/language/strategy-language/futures-contracts#check) или [проверьте перенос позиции в бэктесте](/language/strategy-language/futures-example).
+
+## Листинг и спецификация {#listing}
+
+`Si` обозначает корень серии, а `SiM4@RTSX` — конкретный исторический контракт из учебного примера за июнь 2024 года. Для другого периода подставьте тикер нужной поставки или выберите её [по дате](#front).
+
+`await context.futures_symbol(symbol, mic=None)` возвращает `ExchangeAsset`. У листинга есть `sid`, `symbol`, `mic` и `asset`. Передавайте листинг в `data.current`, `data.history` и `context.order_target`. Если инструмент не найден, возникает `SymbolNotFound`.
+
+`await context.future_symbol(symbol, mic=None)` возвращает `FuturesContract` или `None`. В этом вызове передавайте площадку отдельным аргументом. Если листинг уже есть, его поле `asset` содержит ту же спецификацию.
+
+```python
+listing = await context.futures_symbol("SiM4@RTSX")
+spec = listing.asset
+print(listing.sid, spec.root_symbol, spec.expiration_date)
+print(spec.multiplier, spec.tick_size, spec.margin_currency)
+```
+
+В `context.symbol` без `asset_type` поиск начинается с акции. При совпадении кодов явно вызывайте `futures_symbol`.
+
+## Список поставок {#chain}
+
+`await context.futures_chain(root_symbol, mic=None)` возвращает список листингов в порядке экспирации. В нём могут быть как уже истёкшие, так и ещё не начавшие торговаться контракты. Пустой список означает, что для выбранных корня и площадки в справочнике нет листингов.
+
+```python
+chain = await context.futures_chain("Si", mic="RTSX")
+for item in chain:
+    print(item.symbol, item.sid, item.asset.expiration_date, item.auto_close_date)
+```
+
+Сохраняйте регистр корня. Если одно имя есть на нескольких площадках, укажите `"Si@RTSX"` или `mic="RTSX"`. При неоднозначности без площадки возникает `AmbiguousRootSymbol`.

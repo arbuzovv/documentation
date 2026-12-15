@@ -1,87 +1,115 @@
 ---
-title: "Векторные сигналы"
-description: "Индикаторы считаются один раз по всей истории, а торговля идёт по барам"
+title: "9. Индикаторы и сигналы"
+description: "Индикаторы Polars, compute_signals на pandas, WARMUP и чтение результатов через context.signals"
 ---
 
-Пересчёт индикаторов на каждом баре — самое дорогое, что делает событийный движок: `data.history(bar_count=200)` на каждой из тысячи сессий тысячу раз перечитывает и заново усредняет двести строк. `compute_signals` выносит эту арифметику из цикла. Решения — размер позиции, ограничения, ролловер — остаются в `handle_data` и проходят через обычный блоттер, проскальзывание и комиссии.
+Движок может заранее рассчитать индикаторы на всей доступной истории, а в `handle_data` выдавать значения по времени текущего бара. Выберите один способ расчёта — `context.indicators` **или** `compute_signals`. При совместном использовании возникает `ValueError`.
 
-## Устройство
+## Индикаторы Polars {#indicators}
+
+`context.indicators(**expressions)` вызывается в `initialize` без `await`. Каждое именованное значение должно быть выражением `polars.Expr`. Сам расчёт выполняется после инициализации.
+
+```python
+import math
+import polars as pl
+
+WARMUP = 20
+
+
+async def initialize(context):
+    context.universe = await context.symbols("SBER@MISX", "GAZP@MISX")
+    close = pl.col("close")
+    context.indicators(
+        mean_20=close.rolling_mean(20),
+        distance=close / pl.col("mean_20") - 1,
+        rank=pl.col("distance").rank(descending=True).over("date"),
+    )
+
+
+async def handle_data(context, data):
+    signals = context.signals
+    if not signals.is_ready("distance"):
+        return
+    value = float(signals["distance"]["SBER"])
+    if math.isfinite(value):
+        context.record(sber_distance=value, sber_rank=signals["rank"]["SBER"])
+```
+
+По умолчанию каждое выражение применяется отдельно к инструменту через `.over("sid")`. В этой таблице `sid` — порядковый номер инструмента внутри панели. При явном `.over("date")` сравниваются инструменты одной даты. Следующее выражение может читать результат предыдущего. Для отсутствующего бара в сетке используется `null`. Явное `forward_fill()` переносит прежнее значение вперёд.
+
+## Расчёт на pandas {#compute-signals}
+
+`def compute_signals(context, prices)` получает `PricePanel`. Поля `prices.close`, `prices.open`, `prices.high`, `prices.low`, `prices.volume` и `prices.price` зависят от доступных данных. Каждое поле — таблица pandas с индексом времени и столбцами инструментов. Доступны `prices.index`, `prices.columns`, `prices.fields` и `len(prices)`.
 
 ```python
 from ziplime.finance.execution import MarketOrder
 
-FAST, SLOW = 20, 60
-WARMUP = SLOW                    # сколько баров истории нужно самому длинному индикатору
+WARMUP = 60
 
 
 async def initialize(context):
-    context.universe = {
-        "SBER": await context.symbol("SBER", mic="MISX"),
-        "GAZP": await context.symbol("GAZP", mic="MISX"),
-    }
+    context.universe = {"SBER": await context.symbol("SBER@MISX")}
 
 
-def compute_signals(context, prices):           # один раз, по всей истории
-    close = prices.close
+def compute_signals(context, prices):
     return {
-        "fast": close.rolling(FAST).mean(),
-        "slow": close.rolling(SLOW).mean(),
+        "fast": prices.close.rolling(20).mean(),
+        "slow": prices.close.rolling(60).mean(),
+        "spread": prices.close["SBER"] - prices.close["SBER"].shift(1),
     }
 
 
-async def handle_data(context, data):           # по барам, как обычно
+async def handle_data(context, data):
     signals = context.signals
     if not (signals.is_ready("fast") and signals.is_ready("slow")):
         return
-
-    for name, listing in context.universe.items():
-        target = 0.5 if float(signals["fast"][name]) > float(signals["slow"][name]) else 0.0
-        await context.order_target_percent(listing, target, style=MarketOrder())
+    stock = context.universe["SBER"]
+    if not data.can_trade([stock]).iloc[0] or context.get_open_orders(stock):
+        return
+    target = 0.3 if signals["fast"]["SBER"] > signals["slow"]["SBER"] else 0.0
+    await context.order_target_percent(stock, target, style=MarketOrder())
+    context.record(price_change=float(signals["spread"]))
 ```
 
-## Правила
+Возвращайте непустой словарь `{имя: DataFrame или Series}`. Одиночный `DataFrame` или `Series` получит имя `"signal"`. Индекс результата должен совпадать с `prices.index`. `dropna()`, сокращающий число строк, нарушает это условие. Оставьте `NaN` на период разогрева.
 
-- **`context.universe` обязателен** — словарь `{имя: листинг}`, заданный в `initialize`. Ключи становятся именами столбцов в панели цен и в сигналах.
-- **`WARMUP`** на уровне модуля объявляет, сколько баров до первой сессии входит в панель. Задавайте его по *самому длинному* окну: если он слишком короткий, индикатор на старте запуска ещё будет NaN.
-- **`compute_signals` — обычный `def`.** Она получает `prices` — панель широких фреймов pandas: `prices.close`, `prices.open`, `prices.high`, `prices.low`, `prices.volume`, с временем бара в индексе и столбцом на каждое имя.
-- **Возвращайте словарь** из DataFrame pandas (столбец на имя) или Series (одно значение на бар).
+## Названия и разогрев
 
-## Чтение сигналов
+- В `initialize` обязательно заполните `context.universe`. В словаре ключи задают названия столбцов. У списка, кортежа, `set` или `frozenset` с листингами названия берутся из `listing.symbol`. Для одинаковых тикеров на разных площадках задайте разные ключи словаря вручную.
+- `WARMUP` в начале кода задаёт число баров до первой сессии. По умолчанию равно нулю. Если доступных баров меньше, движок использует имеющуюся историю.
+- Доступ к внешним данным требует `context.datasets = {"reports": source}`. Тогда в `compute_signals` можно читать `prices.dataset("reports").score`, а в `indicators` — `pl.col("reports.score")`. Подробнее о [датах публикации](/language/strategy-language/point-in-time-datasets).
 
-`context.signals` обрезан по часам симуляции. На баре `t` нет способа получить строку `t + 1`.
+## Чтение SignalPanel {#signals}
 
-| Чтение | Возвращает |
+`context.signals` доступен после подготовки панели. Если расчёт не задан, значение равно `None`.
+
+| Выражение | Результат |
 | --- | --- |
-| `context.signals["fast"]["SBER"]` | Значение на этом баре для одного имени |
-| `context.signals["spread"]` | Значение сигнала на уровне портфеля на этом баре; используйте как число |
-| `context.signals.is_ready("fast")` | `True`, как только значение — настоящее число, а не NaN периода разогрева |
-| `context.signals.history("fast", 20)` | Последние 20 баров, заканчивая текущим |
-| `context.signals.names` | Имена сигналов, которые вернула `compute_signals` |
+| `signals.names`, `"fast" in signals` | Отсортированные имена и проверка существования |
+| `signals["fast"]["SBER"]` | Значение в последней строке с меткой времени не позже текущего бара |
+| `signals["fast"].value` | Строка pandas для многомерного сигнала или скаляр для `Series` |
+| `float(signals["spread"])` | Числовое значение одномерного сигнала |
+| `for ticker, value in signals["fast"]` | Пары «название столбца, значение» для многомерной строки. При проверке условия укажите конкретный столбец, иначе `bool(signals["fast"])` вызовет `ValueError` |
+| `signals.is_ready("fast")` | В доступной строке есть хотя бы одно непустое значение. Проверяйте нужный столбец отдельно |
+| `signals.history("fast", 20)` | До 20 строк pandas **включая текущую**. `bar_count` должен быть положительным |
 
-<Tip>
-  Возвращайте числа и сравнивайте их в `handle_data`, а не возвращайте `fast > slow`. Сравнение с NaN даёт `False`, поэтому булев сигнал не отличит период разогрева от настоящего «нет» — и `is_ready` тут не поможет.
-</Tip>
+`data.history` исключает текущий бар. При переносе расчёта на `prices.close.rolling(20).mean()` добавьте `.shift(1)`, если сигнал должен опираться только на 20 предыдущих баров. Сравнение с `NaN` часто даёт `False` и скрывает период разогрева. Проверяйте готовность числовых индикаторов до сравнения.
 
-## Проверка на заглядывание в будущее
+## Проверка будущих данных {#causality}
 
-До первой заявки движок повторно запускает `compute_signals` на усечённой истории и сравнивает результаты. Скользящее среднее даёт одинаковый ответ в обоих случаях, а нормировка по всей выборке, `shift(-1)` или деление на последнее значение — нет, и запуск останавливается с `LookAheadError`:
+Перед торговлей движок повторно вычисляет сигналы на нескольких укороченных отрезках истории. Если прошлое значение меняется после добавления будущих баров, возникает `LookAheadError`. Например, риск создают `shift(-1)` и нормировка по среднему всей выборки. Делайте `compute_signals` воспроизводимой и без побочных эффектов. Проверка выборочная и не гарантирует, что все утечки обнаружены.
 
+## Как проверить сигнал по барам {#simulate}
+
+В примере с двумя средними добавьте в начало `handle_data` запись значений из `context.signals`. Используйте те же названия, которые вернул `compute_signals`.
+
+```python
+signals = context.signals
+if signals.is_ready("fast") and signals.is_ready("slow"):
+    fast = signals["fast"]["SBER"]
+    slow = signals["slow"]["SBER"]
+    context.record(fast_mean=fast, slow_mean=slow)
+    print(data.current_dt, fast, slow)
 ```
-Signal 'momentum' looks ahead. At bar 240 (2024-03-15) the whole-history computation
-gives 1.0, but computing from the first 240 bars alone -- all that was known then --
-gives 2.0.
-```
 
-Проверка сравнивает значения в выборочных точках среза, поэтому на практике ловит любую случайную утечку: нормировка по всей выборке и отрицательные сдвиги меняют почти каждую строку. Это пожарная сигнализация, а не доказательство.
-
-Ранжирование по строке (`close.pct_change(63).rank(axis=1)`) причинно: ранг на каждом баре использует только значения этого бара.
-
-## Наборы данных в сигналах
-
-Набор данных на момент публикации, подключённый в `initialize`, доступен как `prices.dataset(name)` с тем же индексом и столбцами `known_at` и `age_days` — когда строка была опубликована и сколько ей дней. Подробнее — в разделе [«Данные на момент публикации»](/language/strategy-language/point-in-time-datasets).
-
-## Перебор параметров
-
-Для сотен вариантов параметров `ziplime.vectorized.kernel.simulate_signals(prices, entries, exits, ...)` прогоняет сигналы через собственное векторное ядро Ziplime с теми же моделями расходов, а лучший вариант повторяется через событийный учёт со сверкой после каждого бара. Фьючерсы и опционы там не поддерживаются. Установите `ziplime[numba]`, чтобы компилировать внутренний цикл ядра.
-
-Готовые примеры — [`examples/vectorized`](https://github.com/Limex-com/ziplime/tree/master/examples/vectorized) в репозитории Ziplime: `signals_in_run.py` запускает одну и ту же стратегию векторно и по барам и сверяет их сделка за сделкой, а `sweep_then_report.py` перебирает параметры и повторяет лучший вариант.
+Проверьте дату, когда обе средние впервые определены. Сопоставьте её с первой заявкой. Если сравниваете [расчёт через `data.history`](/language/writing-strategies/parameter-sweeps) с `rolling` в `compute_signals`, выровняйте границы окна. Для среднего за 20 **предыдущих** баров в pandas используйте `prices.close.shift(1).rolling(20).mean()`.

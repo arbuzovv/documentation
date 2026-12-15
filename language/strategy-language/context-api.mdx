@@ -1,137 +1,143 @@
 ---
-title: "API объекта context"
-description: "Поиск инструментов, торговля, расписание и проверка состояния через context"
+title: "2. Методы context"
+description: "Поиск инструментов, идентификаторы, состав индекса и указатель методов TradingAlgorithm"
 ---
 
-`context` — постоянный объект алгоритма, который передаётся во все функции жизненного цикла. Храните в нём состояние стратегии и вызывайте его методы, чтобы находить инструменты, торговать, планировать действия, проверять портфель и задавать ограничения.
+`context` — один экземпляр `TradingAlgorithm` на запуск. Он хранит настройки, состояние стратегии и ссылку на текущие данные. Атрибуты `context.portfolio`, `context.account`, `context.signals` и `context.algorithm.config` заполняет движок.
 
-```python
-from ziplime.finance.execution import MarketOrder
+Перейти к [указателю методов](#methods), [составу индекса](#universe) или [времени симуляции](#time).
 
-asset = await context.symbol("SBER@MISX")
-await context.order_target_percent(asset, 0.25, style=MarketOrder())
-```
+## Поиск по тикеру {#lookup}
 
-Ziplime также предоставляет функции в стиле Zipline через `ziplime.api`, но в асинхронном коде вызовы `context` читаются яснее.
-
-## Поиск инструментов
-
-### `await context.symbol(symbol, mic=None, asset_type=AssetType.EQUITY)`
-
-Находит биржевой листинг по тикеру. Если его нет, вызывает `SymbolNotFound`.
-
-```python
-context.sber = await context.symbol("SBER@MISX")
-context.gazp = await context.symbol("GAZP", mic="MISX")
-context.lkoh = await context.symbol("LKOH")
-```
-
-Тикер без MIC — обычная форма. `TICKER@MIC` используйте, когда точно знаете площадку: выдуманный MIC — частая причина ошибки «инструмент не найден». Если тикер есть на нескольких площадках, укажите MIC: для акций Мосбиржи это `MISX`, для срочного рынка — `RTSX`.
-
-### `await context.symbols(*symbols)`
-
-Несколько поисков сразу. Возвращает список листингов.
-
-```python
-context.stocks = await context.symbols("SBER@MISX", "GAZP@MISX", "LKOH@MISX")
-```
-
-### `await context.universe_symbols(name, dt=None, mic=None, tradeable=True)`
-
-Состав именованного набора инструментов в виде листингов, доступных для торговли, упорядоченных по тикеру.
-
-```python
-moex = await context.universe_symbols("IMOEX@MISX")
-```
-
-- `dt` по умолчанию — текущая сессия, поэтому вызов на каждой ребалансировке следует за изменениями состава, а не замораживает состав, прочитанный в `initialize`.
-- Возвращаются только участники, данные по которым действительно есть в рыночных данных запуска. Передайте `tradeable=False`, чтобы получить полный справочный список.
-- `NAME@MIC` или `mic=` закрепляет одну площадку — полезно, когда эмитент торгуется на нескольких рынках.
-
-`await context.symbols_universe(name, dt=None)` возвращает сами членства (эмитентов, а не листинги). Для всего, что нужно оценить или купить, используйте `universe_symbols`.
-
-### `await context.sid(sid)`
-
-Находит инструмент по числовому SID.
-
-### Фьючерсы, опционы и облигации
-
-| Метод | Возвращает |
+| Метод | Результат |
 | --- | --- |
-| `await context.futures_chain(root, mic=None)` | Цепочку контрактов как листинги, упорядоченные по экспирации (элемент 0 — ближайший) |
-| `await context.front_contract(root, roll_before_days=0, mic=None)` | Ближайший контракт, который ещё будет обращаться через `roll_before_days` дней |
-| `await context.futures_symbol(symbol, mic=None)` | Один фьючерсный **листинг** по тикеру — его вы и заявляете |
-| `await context.future_symbol(symbol, mic=None)` | `FuturesContract` за листингом — спецификация, а не торгуемый инструмент |
-| `await context.continuous_future(root, offset=0, roll="volume", adjustment="mul")` | Описание непрерывного фьючерса для чтения данных |
-| `await context.option_chain(underlying, expiration_date=None, mic=None)` | Опционную доску; по умолчанию — экспирация сегодня (0DTE) |
-| `await context.option_symbol(symbol, mic=None)` | Один опционный листинг по символу OCC |
-| `await context.bond_symbol(symbol, mic=None)` | Один листинг облигации |
+| [`await context.symbol`](#symbol) | Один листинг по тикеру и коду площадки |
+| [`await context.symbols`](#symbols) | Несколько листингов в порядке запроса |
+| [`await context.sid`](#sid) | Листинг по числовому идентификатору или `None` |
 
-Полный набор, включая расчёт размера позиции, греки и аналитику облигаций, — в разделе [«Фьючерсы, опционы и облигации»](/language/strategy-language/futures-options-bonds).
+### `symbol` {#symbol}
 
-## Время и календарь
+`await context.symbol(symbol, mic=None, asset_type=None, country_code=None)`
 
-| Метод | Возвращает |
-| --- | --- |
-| `context.get_datetime()` | Текущие дату и время симуляции. То же значение хранится в `context.simulation_dt` |
-| `context.is_week_start()` | `True` в первую торговую сессию недели |
-| `context.is_month_start()` | `True` в первую торговую сессию месяца |
-
-`is_week_start()` и `is_month_start()` читают календарь симуляции, поэтому праздники учитываются. Это обычные вызовы, без `await`:
+Возвращает биржевой листинг `ExchangeAsset`. Если тип не задан, движок ищет сначала акцию, затем фьючерсный контракт. Если совпадений нет, возникает `SymbolNotFound`. Указанный явно `asset_type` ограничивает поиск одним типом.
 
 ```python
+from ziplime.assets.domain.asset_type import AssetType
+
+stock = await context.symbol("SBER@MISX")
+same_stock = await context.symbol("SBER", mic="MISX", asset_type=AssetType.EQUITY)
+print(stock.symbol, stock.mic, stock.sid, stock.quote.asset_name)
+```
+
+- `symbol` принимает тикер или строку `TICKER@MIC`. Суффикс переопределяет `mic=`.
+- `AssetType` содержит `EQUITY`, `FUTURES_CONTRACT`, `OPTIONS_CONTRACT`, `BOND`, `CURRENCY` и `COMMODITY`. Для `COMMODITY` поиск листинга в стандартном SQL-репозитории вызывает `ValueError`.
+- `country_code` принимается для совместимости. Реализация не передаёт его в поиск.
+- `context.set_symbol_lookup_date(dt)` сохраняет метку в UTC. В версии 2.12.0 `symbol` её не читает. Дату состава набора передавайте в `universe_symbols`.
+
+### `symbols` {#symbols}
+
+`await context.symbols(*args, **kwargs)`
+
+Принимает отдельные строки, вызывает `symbol` для каждой с общими именованными параметрами и возвращает список в исходном порядке. Для списка тикеров используйте распаковку `*`. При ошибке поиска исключение прерывает вызов.
+
+```python
+tickers = ["SBER", "GAZP", "LKOH"]
+context.stocks = await context.symbols(*tickers, mic="MISX")
+```
+
+### `sid` {#sid}
+
+`await context.sid(sid)`
+
+Возвращает листинг по числовому идентификатору или `None`. Сопоставляйте строки рыночных данных с `listing.sid`. Идентификатор базового актива хранится в `listing.asset.id`.
+
+| Поля `ExchangeAsset` | Значение |
+| --- | --- |
+| `sid`, `symbol`, `external_id` | Идентификатор листинга, тикер и внешний идентификатор |
+| `exchange`, `mic`, `trading_calendar` | Сведения о площадке, её код и календарь, если он зарегистрирован |
+| `asset`, `quote` | Базовый актив или спецификация контракта и актив котировки |
+| `start_date`, `end_date`, `first_traded`, `auto_close_date` | Границы действия листинга, начало торгов и дата автоматического закрытия. Значения могут отсутствовать |
+
+`mic` обозначает площадку листинга. `exchange_name` — имя исполнителя заявки в текущем запуске. Для проверки уже отправленной заявки возьмите его из `order.exchange_name`.
+
+## Состав набора на дату {#universe}
+
+### `universe_symbols` {#universe-symbols}
+
+`await context.universe_symbols(name, dt=None, mic=None, tradeable=True)`
+
+Возвращает список листингов в порядке тикеров на дату `dt` типа `datetime.date`. Для неизвестного набора возвращает `[]`. По умолчанию используется дата симуляции. Можно передать `"IMOEX@MISX"` или `"IMOEX", mic="MISX"`. При одновременном указании приоритет у `mic=`. Набор и история членства должны быть загружены в справочник.
+
+```python
+async def before_trading_start(context, data):
+    context.members = await context.universe_symbols("IMOEX@MISX")
+
+
 async def handle_data(context, data):
-    if not context.is_month_start():
+    if not context.members:
         return
-    ...
+    mask = data.can_trade(context.members)
+    context.record(open_members=int(mask.sum()))
 ```
 
-## Наборы данных
+При `tradeable=True` движок отбрасывает листинги без загруженного SID, если у источника есть индекс `sid_indexes`. При `False` или отсутствии индекса возвращается весь найденный состав. Открытие площадки и наличие цены проверяйте отдельно через [методы data](/language/strategy-language/market-data). Повторный запрос при ребалансировке учитывает изменения состава после старта.
 
-### `await context.huggingface_dataset(repo_id, config=None, revision=None, fields=None, start_date=None, end_date=None, name=None)`
+### `symbols_universe` {#symbols-universe}
 
-Подключает набор данных на момент публикации с Hugging Face Hub; затем его читают через `data.history(..., data_source=...)`. Нужен `ziplime[huggingface]`. Подробнее — в разделе [«Данные на момент публикации»](/language/strategy-language/point-in-time-datasets).
+`await context.symbols_universe(name, dt=None)`
 
-## Конфигурация
+Возвращает объект `SymbolsUniverse` или `None`. У объекта есть `name`, `symbol`, `universe_type` и `assets`. Элемент `assets` содержит базовый актив, `start_date`, `end_date` и `ratio`. Для чтения цен и заявок используйте листинги из `universe_symbols`.
 
-`context.algorithm.config` хранит типизированную конфигурацию, загруженную из JSON. Подробнее — в разделе [«Файл алгоритма»](/language/strategy-language/algorithm-file).
+## Время симуляции {#time}
 
-## Доступные методы
+`context.get_datetime()` возвращает `context.simulation_dt`. В `initialize` это дата старта, при обработке бара — его временная метка. `context.is_week_start()` и `context.is_month_start()` сравнивают дату с предыдущей сессией календаря. На внутридневной частоте условие истинно **на каждом баре** первой сессии периода. Для однократного действия используйте расписание.
 
-| Метод | `await`? | Основное назначение |
+## Указатель методов {#methods}
+
+Откройте нужную строку, чтобы перейти к сигнатурам и примерам. Здесь имена приведены без префикса `context.`. Для цен и истории см. [методы `data`](/language/strategy-language/market-data), для остатков по счетам — [методы `context.portfolio`](/language/strategy-language/portfolio-and-recording#accounts).
+
+| Задача | С `await` | Синхронно |
 | --- | --- | --- |
-| `symbol(symbol, mic=None, asset_type=...)` | Да | Найти листинг |
-| `symbols(*symbols)` | Да | Найти несколько листингов |
-| `universe_symbols(name, dt=None, mic=None, tradeable=True)` | Да | Торгуемые участники именованного набора |
-| `symbols_universe(name, dt=None)` | Да | Членства в наборе (эмитенты) |
-| `sid(sid)` | Да | Найти по числовому идентификатору |
-| `futures_chain`, `front_contract`, `futures_symbol`, `future_symbol` | Да | Фьючерсы |
-| `option_chain`, `option_symbol`, `option_greeks` | Да | Опционы |
-| `bond_symbol` и аналитика облигаций | Да | Облигации |
-| `huggingface_dataset(...)` | Да | Подключить набор данных на момент публикации |
-| `get_datetime()` | Нет | Текущие дата и время симуляции |
-| `is_week_start()`, `is_month_start()` | Нет | Фильтры по календарю |
-| `record(**kwargs)` | Нет | Добавить столбцы в таблицу результатов |
-| `schedule_function(func, date_rule=None, time_rule=None, half_days=True, calendar=None)` | Нет | Зарегистрировать функцию по расписанию |
-| `order(asset, amount, style, account_id=None, exchange_name=None)` | Да | Фиксированное количество |
-| `order_value(asset, value, limit_price=None, stop_price=None, style=None, exchange_name=None)` | Да | Фиксированная сумма в валюте портфеля |
-| `order_percent(asset, percent, style, exchange_name=None)` | Да | Доля стоимости портфеля в дополнение к позиции |
-| `order_target(asset, target, style, exchange_name=None)` | Да | Целевое количество |
-| `order_target_value(asset, target, style, exchange_name=None)` | Да | Целевая стоимость позиции |
-| `order_target_percent(asset, target, style, exchange_name=None, reserved_percentage_for_fees=0.05)` | Да | Целевой вес в портфеле |
-| `rebalance(weights, style=None, exchange_name=None)` | Да | Держать ровно эти веса, всё остальное закрыть |
-| `get_open_orders(asset=None)` | Нет | Рабочие заявки |
-| `get_order(order_id, exchange_name)` | Нет | Одна заявка |
-| `cancel_order(order_id, exchange_name, relay_status=True)` | Да | Отменить заявку |
-| `set_long_only()`, `set_max_leverage(...)`, `set_max_position_size(...)`, `set_max_order_size(...)`, `set_max_order_count(...)`, `set_asset_restrictions(...)` | Нет | Торговые ограничения |
-| `set_cancel_policy(policy)` | Нет | Политика отмены открытых заявок |
-| `attach_pipeline(pipeline, name, ...)` | Нет | Зарегистрировать пайплайн в `initialize` |
-| `pipeline_output(name)` | Нет | Получить результаты пайплайна |
+| [Поиск по тикеру](#lookup) | `symbol`, `symbols`, `sid` | `set_symbol_lookup_date` |
+| [Состав индекса](#universe) | `universe_symbols`, `symbols_universe` | — |
+| [Время симуляции](#time) | — | `get_datetime`, `is_week_start`, `is_month_start` |
+| [События](/language/strategy-language/scheduling-and-controls#schedule) | — | `schedule_function`, `add_event` |
+| [Лимиты заявок](/language/strategy-language/scheduling-and-controls#order-controls) | — | `set_long_only`, `set_max_order_count`, `set_max_order_size`, `set_max_position_size`, `set_asset_restrictions`, `register_trading_control` |
+| [Плечо и лимиты счёта](/language/strategy-language/scheduling-and-controls#account-controls) | — | `set_max_leverage`, `set_min_leverage`, `register_account_control` |
+| [Отмена в конце дня](/language/strategy-language/scheduling-and-controls#cancellation) | — | `set_cancel_policy` |
+| [Внешние данные](/language/strategy-language/point-in-time-datasets) | `user_dataset`, `huggingface_dataset` | — |
+| [Окончание истории](/language/strategy-language/market-data#sessions) | — | `data_delistings` |
+| [Количество](/language/strategy-language/orders#amount) | `order`, `order_target` | — |
+| [Денежная сумма](/language/strategy-language/orders#value) | `order_value`, `order_target_value` | — |
+| [Доля портфеля](/language/strategy-language/orders#target-weight) | `order_percent`, `order_target_percent` | — |
+| [Веса нескольких позиций](/language/strategy-language/orders#rebalance) | `rebalance` | — |
+| [Статус и отмена](/language/strategy-language/orders#cancel) | `cancel_order`, `cancel_all_orders_for_asset` | `get_order`, `get_open_orders`, `hold_order`, `reject_order` |
+| [Метрики](/language/strategy-language/portfolio-and-recording#record) | — | `record` |
+| [Проверка допущений](/language/strategy-language/portfolio-and-recording#account) | — | `realism_warnings` |
+| [Оценка заявок](/language/strategy-language/currencies#valuation) | `value_orders` | — |
+| [Позиции и результат](/language/strategy-language/currencies#pnl) | `value_positions`, `investment_pnl` | `investment_history` |
+| [Пополнения и обмен](/language/strategy-language/currencies#cash) | `fund_account`, `exchange_currency` | — |
+| [Фьючерсные контракты](/language/strategy-language/futures) | `future_symbol`, `futures_symbol`, `futures_chain`, `front_contract`, `continuous_future` | — |
+| [Номинал и маржа](/language/strategy-language/futures-margin#margin) | — | `contracts_for_notional`, `notional_exposure`, `models_futures_margin`, `futures_margin_requirement`, `futures_margin_by_currency` |
+| [Опционы](/language/strategy-language/futures-options-bonds#options) | `option_symbol`, `option_chain`, `option_greeks` | `time_to_expiry` |
+| [Облигации](/language/strategy-language/futures-options-bonds#bonds) | `bond_symbol`, `bond_schedule`, `bond_face_value`, `accrued_interest`, `bond_dirty_price`, `bond_current_yield`, `bond_yield_to_maturity` | — |
+| [Индикаторы Polars](/language/strategy-language/vectorized-signals#indicators) | — | `indicators` |
+| [Pipeline](/language/strategy-language/pipelines#registration) | — | `attach_pipeline`, `pipeline_output`, `run_pipeline` |
+| [Модели издержек](/language/writing-strategies/costs-and-commissions#models) | — | `set_commission`, `set_slippage` |
 
-## Имена бирж
+## Вызовы через ziplime.api {#api}
 
-Большинство методов работы с заявками принимает необязательный параметр `exchange_name`. Если он не указан, движок использует биржу запуска по умолчанию: в бэктесте это `"LIME"`, если вы не передали другое имя через `default_exchange_name` в `run_simulation`, а в реальной торговле через Финам — имя, заданное при создании `FinamExchange` (в примерах — `"finam"`). В примерах этой документации для бэктеста на Мосбирже используется имя `"MOEX"` — для этого передайте `default_exchange_name="MOEX"` в `run_simulation`.
+При загрузке `TradingAlgorithm` декоратор `@api_method` добавляет функции в `ziplime.api`. В активном контексте алгоритма `await symbol("SBER")` эквивалентен `await context.symbol("SBER")`. Вне этого контекста обёртка вызывает `RuntimeError`. Методы без декоратора, например `context.indicators`, `context.data_delistings` и `context.cancel_all_orders_for_asset`, вызывайте непосредственно у объекта.
 
-Указывайте имя биржи явно, если в запуске несколько бирж, если вы получаете или отменяете заявку через `get_order` или `cancel_order` и если вызываете методы портфеля с фильтрацией по бирже.
+В `ziplime.api` также доступны `date_rules`, `time_rules`, `calendars`, `events`, `commission`, `slippage`, `execution`, `cancel_policy`, классы ограничений и модуль `math_utils`.
 
-Строка `exchange_name` — это имя из конфигурации запуска, а не обязательно MIC-код.
+<Accordion title="Числовые функции math_utils">
+  Импортируйте `from ziplime.api import math_utils` и вызывайте функции без `await`.
+
+  | Функция | Результат |
+  | --- | --- |
+  | `math_utils.tolerant_equals(a, b, atol=1e-6, rtol=1e-6, equal_nan=False)` | Сравнение двух чисел с абсолютным и относительным допусками |
+  | `math_utils.round_if_near_integer(a, epsilon=1e-4)` | Ближайшее целое при отклонении в пределах `epsilon`, иначе исходное число |
+  | `math_utils.number_of_decimal_places(n)` | Число знаков после запятой для обычной десятичной записи |
+  | `nanmean`, `nanstd`, `nansum`, `nanmax`, `nanmin`, `nanargmax`, `nanargmin`, `nanmedian` | Статистические функции с пропуском `NaN` из Bottleneck или NumPy |
+</Accordion>

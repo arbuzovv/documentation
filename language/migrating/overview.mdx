@@ -1,0 +1,24 @@
+---
+title: "14. Перенос стратегий"
+description: "Как сопоставить события, источники цен и исполнение в исходной системе и ZipLime"
+---
+
+Начните с одного инструмента и короткого периода, где известны время сигнала и первая сделка. Такой пример поможет отделить различия в данных от различий в логике алгоритма.
+
+## Выберите исходную платформу
+
+| Раздел | Что сопоставить |
+| --- | --- |
+| [14.1. MetaTrader](/language/migrating/from-metatrader) | Обработку тиков, размеры лотов и шаг цены |
+| [14.2. QUIK](/language/migrating/from-quik) | События терминала, коды инструментов и состояния заявок |
+| [14.3. TradingView](/language/migrating/from-tradingview) | Индексы свечей в Pine Script и границу исторического окна |
+| [14.4. QuantConnect и LEAN](/language/migrating/from-quantconnect) | Обработчики, подписки на данные и состав инструментов |
+| [14.5. Zipline и Quantopian](/language/migrating/from-zipline-quantopian) | Асинхронные вызовы, данные и доступность факторов |
+| [14.6. Пример переноса с Zipline](/language/strategy-language/zipline-migration) | Исходный алгоритм и его эквивалент на ZipLime |
+
+## Проверка после переноса
+
+1. Сведите время исходной системы и [календарь ZipLime](/language/strategy-language/venues-and-calendars) к одной сессии. Проверьте начало и конец бара.
+2. Сопоставьте несколько [текущих цен и исторических окон](/language/strategy-language/market-data) на одинаковых датах.
+3. Запишите сигналы через [`context.record`](/language/strategy-language/portfolio-and-recording#record). Если они совпадают, сравните количество, стиль и [момент исполнения заявки](/language/strategy-language/orders#execution).
+4. Сверьте [стоимость портфеля, комиссии и сделки](/language/writing-strategies/backtesting#report). При расхождении перейдите к [диагностике](/language/writing-strategies/troubleshooting#differences).
