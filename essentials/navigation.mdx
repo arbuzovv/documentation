@@ -4,20 +4,34 @@ description: "Как страницы подключаются к меню Mintl
 icon: "map"
 ---
 
-Навигация сайта задаётся в файле docs.json. Страница не появляется в боковом меню автоматически: её путь нужно добавить в подходящую группу.
+Боковое меню и порядок переходов между главами задаёт `docs.json`. Русская навигация разделена на «Синтаксис и API», «Запуск и проверка» и «Интерфейс платформы». Первая ссылка «Справочник Python API» открывает главную страницу `index.mdx`.
 
 ## Пример
+
+В этом фрагменте после главной страницы идут первая глава с подразделами и отдельный указатель методов.
 
 ~~~json
 {
   "navigation": {
-    "tabs": [
+    "languages": [
       {
-        "tab": "Руководство",
+        "language": "ru",
         "groups": [
           {
-            "group": "Начало работы",
-            "pages": ["guide/getting-started/overview"]
+            "group": "Синтаксис и API",
+            "pages": [
+              "index",
+              {
+                "group": "1. Стратегия на Python",
+                "root": "language/strategy-language/overview",
+                "pages": [
+                  "language/strategy-language/algorithm-file",
+                  "language/strategy-language/scheduling-and-controls",
+                  "language/strategy-language/examples"
+                ]
+              },
+              "language/strategy-language/context-api"
+            ]
           }
         ]
       }
@@ -26,7 +40,7 @@ icon: "map"
 }
 ~~~
 
-Расширение .mdx в пути не указывается.
+Для главы с подразделами укажите в `root` путь к обзорной странице, в `pages` — пути к подразделам без расширения `.mdx`. Номер входит в `title` каждой страницы. При перестановке глав обновите номера в `group`, в заголовках и в ссылках из оглавления. Пути к файлам можно сохранить.
 
 ## Папки
 

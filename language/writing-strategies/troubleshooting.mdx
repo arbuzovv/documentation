@@ -1,0 +1,70 @@
+---
+title: "12. Ошибки и отладка"
+description: "Диагностика по сообщению об ошибке или поведению стратегии"
+---
+
+Откройте результат последнего запуска в **«Бэктестах»**. При ошибке найдите в сообщении имя функции и строку стратегии. Если расчёт завершился без сделок, сопоставьте первый ожидаемый сигнал с [отчётом](/language/writing-strategies/backtesting#report).
+
+## Код и данные {#data-errors}
+
+| Сообщение или симптом | Что проверить |
+| --- | --- |
+| `SymbolNotFound` | Сверьте тикер и площадку, например `SBER@MISX`. Для конкретного фьючерса используйте `futures_symbol`. См. [поиск листинга](/language/strategy-language/context-api#symbol) |
+| В `context.algorithm.config` нет поля | Перенесите значение в [параметры в начале кода](/language/strategy-language/algorithm-file#config) и сохраните его в `context` при инициализации |
+| `ValueError` в `history` | Укажите ровно один параметр, `bar_count` или `since`. Для `since` нужен положительный интервал. См. [границы окна](/language/strategy-language/market-data#history) |
+| `AttributeError` в рыночной истории с `since` | Для окна из торговых баров используйте `bar_count`. Для календарного интервала см. [пример за 10 дней](/language/strategy-language/market-data#window) |
+| `UserDatasetError` | Проверьте имя и доступность [своего набора данных](/language/strategy-language/point-in-time-datasets#user-dataset) |
+| `LookAheadError` | Проверьте отрицательные сдвиги и статистику по всей выборке. См. [проверку на утечку данных](/language/strategy-language/vectorized-signals#causality) |
+
+## Фьючерсы и zipFinam {#futures}
+
+| Симптом | Где проверить |
+| --- | --- |
+| `futures_chain` вернул пустой список или возник `RootSymbolNotFound` | Сверьте [корень и площадку](/language/strategy-language/futures#chain), например `Si` и `RTSX` |
+| Цена перестала меняться | Проверьте [дату последней свечи](/language/strategy-language/finam-bars#bars) и срок жизни контракта |
+| `current_contract` вернул `None` | Проверьте наличие [действующих поставок](/language/strategy-language/futures-contracts#check) на выбранную дату, `offset` и `roll_before_days` |
+| Пропали вечерние бары | Проверьте [календарь запуска и привязку RTSX](/language/strategy-language/venues-and-calendars#moscow) |
+| `front_contract` и `current_contract` вернули разные сроки | Сопоставьте `expiration_date`, `auto_close_date` и число дней до перехода. [Пример с датами](/language/strategy-language/futures-example#result) |
+| Открытый интерес удвоился | [FUTOI](/language/strategy-language/futures-open-interest) возвращает данные корня для каждого запрошенного листинга |
+| ГО равно нулю при открытой позиции | Проверьте [`context.models_futures_margin()` и параметры модели](/language/strategy-language/futures-margin#margin) |
+
+## Почему нет сделок {#no-trades}
+
+1. Убедитесь, что сработал нужный обработчик. Вызов `schedule_function` планирует функцию максимум один раз в день. См. [расписание](/language/strategy-language/scheduling-and-controls#schedule).
+2. Запишите доступность листинга, длину окна и цену. Проверьте, что данных достаточно для первого сигнала.
+3. Проверьте `await` при отправке заявки, количество после округления и наличие открытых заявок. Загляните в [поля Order](/language/strategy-language/orders#order-fields).
+4. Сопоставьте время решения с первым возможным баром исполнения. Проверьте объём, цену, лимит и [правило отмены](/language/strategy-language/scheduling-and-controls#cancellation).
+
+Следующий пример показывает, на какой сессии накопились 20 предыдущих баров. Он только читает данные и записывает показатели.
+
+```python
+async def initialize(context):
+    context.stock = await context.symbol("SBER@MISX")
+
+
+async def handle_data(context, data):
+    stock = context.stock
+    history = await data.history([stock], bar_count=20, fields=["close"])
+    current = await data.current([stock], ["close"])
+    context.record(
+        session_open=bool(data.can_trade([stock]).iloc[0]),
+        bars_available=history.height,
+        close_seen=None if current.is_empty() else current["close"][0],
+        pending_count=len(context.get_open_orders(stock)),
+    )
+```
+
+## Почему результаты расходятся {#differences}
+
+| Наблюдение | Возможная причина |
+| --- | --- |
+| Цена совпадает, индикаторы различаются | [`data.history`](/language/strategy-language/market-data#history) исключает текущий бар. [`signals.history`](/language/strategy-language/vectorized-signals#signals) включает его |
+| Периоды средней дают первые сигналы в разные даты | Сравните [длину исторического окна](/language/writing-strategies/parameter-sweeps#results) и число доступных баров |
+| Появились повторные заявки на одну цель | Целевые методы учитывают исполненные позиции. Проверьте [открытые заявки](/language/strategy-language/orders#cancel) |
+| При одинаковых сигналах различается доходность | Сверьте момент исполнения, цену, [комиссии и проскальзывание](/language/writing-strategies/costs-and-commissions) |
+
+## Ограничения ZipLime 2.12.0
+
+- При ошибках `pipeline_output` в обычном запуске см. [пример расчёта фактора через Polars](/language/strategy-language/pipelines).
+- При ошибках `set_commission` или `set_slippage` уберите эти вызовы из кода и [проверьте расходы по исполненным сделкам](/language/writing-strategies/costs-and-commissions#models).
+- Перед использованием `max_notional` и `set_min_leverage` проверьте [ограничения реализации](/language/strategy-language/scheduling-and-controls#order-controls).

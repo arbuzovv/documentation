@@ -1,118 +1,97 @@
 ---
-title: "Фьючерсы, опционы и облигации"
-description: "Цепочки контрактов, ролловер, опционные доски и греки, аналитика облигаций — в одном портфеле"
+title: "8. Опционы и облигации"
+description: "Опционная доска, оценка греков, график выплат и доходности облигаций"
 ---
 
-Акции, фьючерсы, опционы и облигации делят один денежный баланс, один учёт и один бандл. Стратегия на нескольких классах активов — обычный файл алгоритма. Готовые примеры лежат в [`examples/futures`](https://github.com/Limex-com/ziplime/tree/master/examples/futures), [`examples/options`](https://github.com/Limex-com/ziplime/tree/master/examples/options), [`examples/bonds`](https://github.com/Limex-com/ziplime/tree/master/examples/bonds) и [`examples/cross_asset`](https://github.com/Limex-com/ziplime/tree/master/examples/cross_asset) репозитория Ziplime.
+Для заявки передавайте листинг. Параметры инструмента доступны через `listing.asset`. Проверьте, что в справочнике есть нужные серии опционов и выпуски облигаций. Для фьючерсов открыт [отдельный раздел](/language/strategy-language/futures).
 
-<Note>
-  Справочник Финама в zipfinam сейчас импортирует только акции и фонды — фьючерсы и опционы при загрузке пропускаются. Календарь срочного рынка Мосбиржи (`RTSX`, расписание FORTS с вечерней сессией) zipfinam уже регистрирует, но данные по фьючерсам Мосбиржи нужно загружать из собственного источника. Примеры ниже используют американские контракты, для которых данные есть в Yahoo Finance.
-</Note>
+## Опционы {#options}
 
-## Фьючерсы
-
-### Листинги и контракты
-
-**Листинг** — то, что вы заявляете и оцениваете. **Контракт** (`FuturesContract`) хранит спецификацию — множитель, экспирацию — и доступен через `listing.asset`.
-
-| Метод | Возвращает |
+| Метод | Результат |
 | --- | --- |
-| `await context.futures_chain(root, mic=None)` | Цепочку в виде листингов, упорядоченных по экспирации. Элемент 0 — ближайший; исполненные поставки включены |
-| `await context.front_contract(root, roll_before_days=0, mic=None)` | Ближайший контракт, который ещё будет обращаться через `roll_before_days` дней, или `None` |
-| `await context.futures_symbol(symbol, mic=None)` | Один листинг по тикеру, например `"CLX26"` |
-| `await context.future_symbol(symbol, mic=None)` | `FuturesContract` за листингом — не торгуется |
-| `await context.continuous_future(root, offset=0, roll="volume", adjustment="mul")` | Описание непрерывного фьючерса для чтения данных |
+| `await context.option_symbol(symbol, mic=None)` | Опционный листинг по символу из справочника или `None`. Площадку передайте отдельно |
+| `await context.option_chain(underlying, expiration_date=None, mic=None)` | `OptionChain` для одной экспирации. Базовый актив задаётся тикером или листингом. У листинга по умолчанию используется его MIC |
+| `context.time_to_expiry(asset)` | Доля года до закрытия сессии экспирации |
+| `await context.option_greeks(asset, volatility=None, rate=0.0, amount=0.0)` | `Greeks` на единицу базового актива. Ненулевой `amount` масштабирует значения на позицию с учётом множителя |
 
-### Ролловер
-
-`front_contract` — одновременно выбор контракта и ролловер: как только удерживаемый контракт перестаёт проходить проверку `roll_before_days`, функция возвращает следующую поставку, и вы переходите в неё, заявляя то, что она вернула.
-
-```python
-from ziplime.finance.execution import MarketOrder
-
-
-async def initialize(context):
-    context.held = None
-
-
-async def handle_data(context, data):
-    front = await context.front_contract("CL", roll_before_days=5)
-    if front is None:
-        return
-    if context.held is not None and context.held != front:
-        await context.order_target(context.held, 0, style=MarketOrder())
-    await context.order_target(front, 1, style=MarketOrder())
-    context.held = front
-```
-
-Непрерывный фьючерс нужен для чтения данных. Заявка по нему вызывает ошибку — заявляйте `await data.current_contract(cf)`.
-
-### Размер позиции
-
-Размер фьючерсной позиции считается от номинала: `цена × множитель × количество`.
-
-| Метод | Возвращает |
-| --- | --- |
-| `context.notional_exposure(asset, amount, price)` | Номинал `amount` контрактов |
-| `context.contracts_for_notional(asset, notional, price)` | Целое число контрактов, ближайшее к номиналу, с округлением к нулю |
-| `context.futures_margin_requirement(maintenance=False)` | Маржу, которую требует портфель |
-
-```python
-quotes = await data.current(assets=[front], fields=["price"])
-price = quotes["price"][0]
-contracts = context.contracts_for_notional(
-    asset=front, notional=context.portfolio.portfolio_value * 0.5, price=price,
-)
-```
-
-Открытие фьючерсной позиции не списывает денежные средства; вариационная маржа начисляется ежедневно в обе стороны. Комиссия — `PerContract` плюс биржевые сборы по базовому тикеру.
-
-<Warning>
-  Yahoo не сообщает объём во многих сессиях по фьючерсам, а симуляция не исполняет заявку на баре без сделок — заявка может исполняться несколько сессий. Кроме того, Yahoo удаляет истёкшие контракты, поэтому цепочка начинается с сегодняшнего дня. Прежде чем делать выводы по фьючерсным данным Yahoo, прочитайте `examples/futures/README.md`.
-</Warning>
-
-## Опционы
-
-Для оценки и греков нужен `ziplime[options]`.
-
-| Метод | Возвращает |
-| --- | --- |
-| `await context.option_chain(underlying, expiration_date=None, mic=None)` | `OptionChain`. `expiration_date` по умолчанию — **сегодня**, то есть доска 0DTE |
-| `await context.option_symbol(symbol, mic=None)` | Один листинг по символу OCC, например `"SPY240614C00523000"` |
-| `context.time_to_expiry(asset)` | Время до закрытия сессии экспирации, в годах |
-| `await context.option_greeks(asset, volatility=None, rate=0.0, amount=0.0)` | Цену и греки; `amount` пересчитывает их на позицию |
-
-Выбор из доски:
+Без `expiration_date` запрашиваются опционы с экспирацией в текущую дату симуляции. Выполняйте такой запрос в обработчике бара. При отсутствии доски возникает `ValueError`. Для другой даты передайте `datetime.date`. Если базовый инструмент и опционы торгуются на разных площадках, укажите MIC опционов.
 
 ```python
 from ziplime.assets.domain.option_type import OptionType
 
-chain = await context.option_chain(context.underlying)
+chain = await context.option_chain(context.underlying, expiration_date=expiry, mic="RTSX")
 call = chain.atm(spot=spot, option_type=OptionType.CALL)
-put = chain.nearest_delta(
-    0.20, OptionType.PUT,
-    spot=spot, years_to_expiry=context.time_to_expiry(chain.puts[0]), volatility=0.18,
-)
+risk = await context.option_greeks(call, volatility=0.2, amount=2)
+context.record(call_delta=risk.delta, call_gamma=risk.gamma)
 ```
 
-`nearest_delta` принимает дельту по модулю (`0.20` для 20-дельтового пута) и считает дельту по Блэку — Шоулзу с переданной волатильностью. Ближе к закрытию в день экспирации почти у всех контрактов дельта равна 0 или 1, поэтому там выбирайте через `strike_offset`.
+Здесь `spot` — цена базового актива, `expiry` — дата нужной экспирации. Для примера нужны доступные на выбранную дату котировки опциона и базового актива. Без `volatility` движок читает `implied_volatility` из данных опциона. Если её нет или не удалось получить цену базового актива, расчёт завершается ошибкой.
 
-У `OptionChain` также есть `calls`, `puts`, `strikes`, `at_strike`, `nearest_strike` и `strike_offset`.
+### Выбор из OptionChain
 
-- Стратегия 0DTE вызывает `option_chain` каждую сессию: контракты листингуются заново каждый день.
-- `option_greeks` берёт поле `implied_volatility` контракта, если оно есть в данных, и вызывает ошибку, если его нет, — вместо того чтобы выдумывать волатильность. В остальных случаях передавайте `volatility=` явно.
-- Опционы рассчитываются по внутренней стоимости. Комиссия по умолчанию — `PerOptionContract`.
+Доступны `underlying_symbol`, `expiration_date`, `listings`, `calls`, `puts`, `strikes`. Тип контракта задаётся через `OptionType.CALL` или `OptionType.PUT`.
 
-## Облигации
-
-| Метод | Возвращает |
+| Метод | Действие |
 | --- | --- |
-| `await context.bond_symbol(symbol, mic=None)` | Один листинг облигации |
-| `await context.bond_schedule(asset)` | События по купонам, амортизации, погашению и офертам, по датам |
-| `await context.accrued_interest(asset, dt=None)` | Накопленный купонный доход (НКД) — что покупатель платит сверх котировки |
-| `await context.bond_face_value(asset, dt=None)` | Непогашенный номинал после амортизации |
-| `await context.bond_dirty_price(asset, quoted_price, dt=None)` | «Грязную» цену: чистая цена плюс НКД |
-| `await context.bond_current_yield(asset, quoted_price, dt=None)` | Текущую доходность: годовой купон к стоимости покупки |
-| `await context.bond_yield_to_maturity(asset, quoted_price, dt=None)` | Простую годовую доходность при удержании до погашения |
+| `chain.of_type(option_type)` | Список одной стороны доски |
+| `chain.at_strike(strike, option_type)` | Точный страйк или `None` |
+| `chain.nearest_strike(strike, option_type)`, `chain.atm(spot, option_type)` | Ближайший страйк к заданной цене или споту |
+| `chain.strike_offset(spot, option_type, steps)` | Смещение от ближайшего страйка в шагах доски. Положительные шаги идут вверх для колла и вниз для пута, до границы доски |
+| `chain.nearest_delta(target_delta, option_type, *, spot, years_to_expiry, volatility, rate=0.0)` | Ближайшая по модулю модельная дельта |
+| `chain.is_zero_dte_on(session)`, `chain.expiring_on(expiration_date)` | Проверка даты и выбор доски на дату |
+| `chain.spot_from(prices)` | Оценка спота по паритету цен колла и пута из словаря `{sid: цена}`. Без парных котировок вернёт `None` |
 
-Купоны зачисляются в денежные средства, амортизация уменьшает номинал, погашение идёт по номиналу. Комиссия по умолчанию — `PerBondTurnover`. Учёт амортизации и оферт делает модель удобной для рублёвых облигаций, если их данные есть в вашем источнике.
+Из собственных листингов можно собрать `OptionChain.from_listings(listings, expiration_date=None)`. Для разбивки по датам используйте `group_by_expiry(listings)` из `ziplime.finance.options.chain`. В этом же модуле `contract_of(listing)` извлекает из листинга спецификацию опциона.
+
+### Греки и комбинации
+
+У `Greeks` есть `price`, `delta`, `gamma`, дневная `theta`, `vega` на пункт волатильности, `rho` на процентный пункт ставки, `volatility`, `time_to_expiry` и `is_expired`.
+
+<Accordion title="Расчёты без context и составные позиции">
+  В `ziplime.finance.options` доступны `black_scholes_price(option_type, spot, strike, years_to_expiry, rate, volatility)`, `greeks` с теми же параметрами, `implied_volatility(price, option_type, spot, strike, years_to_expiry, rate)` и `time_to_expiry(now, expires_at)`.
+
+  Фабрики `ziplime.finance.options.strategies` возвращают `OptionStrategy`.
+
+  | Состав | Функции |
+  | --- | --- |
+  | Одна или две ноги | `single(listing, ratio=1.0)`, `vertical_spread(long_listing, short_listing)`, `ratio_spread(long_listing, short_listing, short_ratio=2.0)`, `risk_reversal(long_call, short_put)` |
+  | Колл и пут | `straddle(call_listing, put_listing, ratio=1.0)`, `strangle(call_listing, put_listing, ratio=1.0)` |
+  | Три или четыре ноги | `butterfly(lower, body, upper, ratio=1.0)`, `iron_condor(long_put, short_put, short_call, long_call)` и `iron_butterfly` с теми же аргументами |
+  | По доске или списку | `condor_around(chain, spot, *, body_steps=1, wing_steps=3)`, `custom(name, legs)` со списком пар `(листинг, коэффициент)` |
+
+  Можно создать `OptionStrategy(name, legs)` напрямую. Передайте кортеж `OptionLeg(listing, ratio)` с общим базовым активом и ненулевыми коэффициентами со знаком. Доступны `strategy.strikes` и `strategy.is_single_expiry`. Расчёт общей выплаты требует одной даты экспирации.
+
+  `strategy.orders(quantity=1)` возвращает пары `(листинг, количество)` без отправки заявок. Количество округляется до целых контрактов, нулевые позиции пропускаются. `net_premium(prices)` принимает цены по SID. Для расчёта выплаты используйте `payoff_at(underlying_price)` или `payoff_curve(prices)`. `profit_at(underlying_price, net_premium)` вычитает премию. `breakevens(net_premium)`, `max_profit(net_premium)`, `max_loss(net_premium)` и `kinks()` описывают профиль на экспирации. Совокупные греки вычисляет `greeks(*, spot, years_to_expiry, volatility, rate=0.0, quantity=1)`.
+</Accordion>
+
+## Облигации {#bonds}
+
+`await context.bond_symbol(symbol, mic=None)` ищет листинг облигации. Аналитические методы принимают этот листинг. Параметр `dt` задаёт дату расчёта, по умолчанию используется момент симуляции.
+
+| Метод | Что возвращает |
+| --- | --- |
+| `await context.bond_schedule(asset)` | Список `BondEvent` с типом `event_type`, датой `date`, суммой `value`, валютой `currency` и деталями купона, амортизации, погашения или оферты |
+| `await context.accrued_interest(asset, dt=None)` | Накопленный купонный доход на бумагу |
+| `await context.bond_face_value(asset, dt=None)` | Непогашенный номинал |
+| `await context.bond_dirty_price(asset, quoted_price, dt=None)` | Стоимость одной бумаги в деньгах с учётом НКД |
+| `await context.bond_current_yield(asset, quoted_price, dt=None)` | Годовая сумма купонов, делённая на грязную цену |
+| `await context.bond_yield_to_maturity(asset, quoted_price, dt=None)` | Простая годовая доходность до погашения без реинвестирования |
+
+Проверяйте `asset.asset.price_quotation`. При `PriceQuotation.PERCENT_OF_FACE` котировка `98.5` для текущего номинала 1 000 ₽ соответствует 985 ₽ до НКД. При `PriceQuotation.MONEY` котировка уже денежная. В `quoted_price` передавайте исходную котировку.
+
+```python
+quotes = await data.current([context.bond], ["close"])
+if not quotes.is_empty() and quotes["close"][0] is not None:
+    quoted = quotes["close"][0]
+    dirty = await context.bond_dirty_price(context.bond, quoted)
+    ytm = await context.bond_yield_to_maturity(context.bond, quoted)
+    context.record(bond_price=dirty, simple_ytm=ytm)
+```
+
+## Фьючерсы {#futures}
+
+[Как выбрать контракт](/language/strategy-language/futures) и [перенести позицию](/language/strategy-language/continuous-futures).
+
+### Номинал и маржа {#margin}
+
+[Справочник по расчёту количества контрактов и ГО](/language/strategy-language/futures-margin).

@@ -1,0 +1,57 @@
+---
+title: "7. Данные Финама и Мосбиржи"
+description: "Как выбрать акцию или фьючерс и прочитать цены и биржевую статистику в стратегии"
+---
+
+На платформе данные уже подключены через zipFinam. В `initialize` выберите инструменты. В `handle_data` запросите актуальную цену или историю. Для отдельной таблицы статистики укажите её адрес в `data_source`.
+
+## Что выбрать {#install}
+
+| Задача | Что использовать |
+| --- | --- |
+| Прочитать цену и объём | [`data.current` и `data.history`](/language/strategy-language/finam-bars) |
+| Найти текущую поставку | [`context.continuous_future` и `data.current_contract`](/language/strategy-language/continuous-futures#active) |
+| Проверить торговую сессию | [`data.can_trade` и календарь листинга](/language/strategy-language/venues-and-calendars#moscow) |
+| Сравнить покупки и продажи | [Таблицы MOEX AlgoPack](/language/strategy-language/algopack) |
+| Посмотреть открытый интерес физлиц и юрлиц | [FUTOI по корню](/language/strategy-language/futures-open-interest) |
+| Сопоставить заявку с позицией | [Состояние заявки и счёта](/language/writing-strategies/live-trading#status) |
+
+## Акции и срочный рынок {#markets}
+
+| Параметр | Акции | Фьючерсы |
+| --- | --- | --- |
+| Площадка | `MISX` | `RTSX` |
+| Календарь | `XMOS` | `FORTS` |
+| Инструмент | `await context.symbol("SBER@MISX")` | `await context.front_contract("Si", mic="RTSX")` |
+| Статистика сделок | `algopack://eq/tradestats` | `algopack://fo/tradestats` |
+
+## Два рынка в одной стратегии {#api}
+
+Вставьте пример в редактор и выберите дневные бары. Каждый раз, когда оба рынка доступны, стратегия сохраняет цены Сбера и ближайшей поставки `Si`. Время последней доступной цены может различаться у двух площадок.
+
+```python
+async def initialize(context):
+    context.stock = await context.symbol("SBER@MISX")
+
+
+async def handle_data(context, data):
+    future = await context.front_contract("Si", mic="RTSX", roll_before_days=7)
+    if future is None:
+        return
+    assets = [context.stock, future]
+    if not data.can_trade(assets).all():
+        return
+    bars = await data.current(assets, ["close"])
+    rows = {row["sid"]: row for row in bars.iter_rows(named=True)}
+    if not all(item.sid in rows for item in assets):
+        return
+    stock_bar, future_bar = (rows[item.sid] for item in assets)
+    context.record(
+        stock_close=stock_bar["close"],
+        future_close=future_bar["close"],
+        contract=future.symbol,
+    )
+    print(stock_bar["date"], future_bar["date"], future.symbol)
+```
+
+Результаты сопоставляются по `sid`. Порядок строк в ответе может отличаться от порядка запроса. Если нужны цены за один и тот же момент, сравните обе метки `date` до расчёта сигнала.

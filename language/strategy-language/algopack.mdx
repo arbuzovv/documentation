@@ -1,0 +1,89 @@
+---
+title: "7.2. MOEX AlgoPack"
+description: "Адреса таблиц, пятиминутные и дневные значения, время публикации и диагностика пропусков"
+---
+
+Для котировок достаточно `data.current` и `data.history`. Чтобы прочитать статистику сделок, заявок или позиций, укажите в `data_source` адрес нужной таблицы.
+
+## Запрос статистики {#setup}
+
+Пример для `handle_data`. Сохраните акцию в `initialize` через `context.sber = await context.symbol("SBER@MISX")`. Импорт `zipfinam` регистрирует схему адресов `algopack://`.
+
+```python
+import zipfinam
+
+flow = await data.history(
+    assets=[context.sber], fields=["disb", "val"], bar_count=5,
+    data_source="algopack://eq/tradestats",
+)
+```
+
+Проверьте `flow.height` и `flow.columns`. Если таблица пуста, сверьте код рынка и время публикации.
+
+## Адреса и поля {#datasets}
+
+Формат адреса — `algopack://рынок/таблица/интервал`. Коды рынков — `eq` для акций, `fo` для фьючерсов, `fx` для валюты. По умолчанию выбираются `eq` и `1d`. Например, `algopack://tradestats` эквивалентен `algopack://eq/tradestats/1d`.
+
+| Таблица | Рынки в каталоге | Примеры полей |
+| --- | --- | --- |
+| `tradestats` | `eq`, `fo`, `fx` | `vol`, `val`, `pr_vwap`, `disb`. Для срочного рынка также `oi_open`, `oi_close`, `im` |
+| `orderstats` | `eq`, `fo`, `fx` | `put_orders_b`, `cancel_vol_s` |
+| `obstats` | `eq`, `fo`, `fx` | Спред и объём заявок в стакане, например `vol_b` |
+| `hi2` | `eq`, `fo` | Показатели концентрации `hhi_volume`, `hhi_buy`, `hhi_sell` |
+| `alerts` | `eq`, `fo`, `fx` | `alert_type`, `value`, `threshold` |
+| `futoi` | `fo` | [`pos_fiz`, `pos_yur` и разбивка по сторонам](/language/strategy-language/futures-open-interest#fields) |
+
+Каталог задаёт допустимые адреса. При чтении через листинги адаптер этой версии пропускает MIC, отличные от `MISX` и `RTSX`. Наличие таблицы в каталоге не гарантирует строк по выбранному инструменту.
+
+Для дневной строки `tradestats` объёмы суммируются, `pr_vwap` взвешивается по объёму, `disb` пересчитывается из дневных покупок и продаж. В `obstats` объём в стакане усредняется. Для `alerts` дневная агрегация сохраняет последнее событие. Для всех событий используйте `5min` и окно `since`.
+
+## Отдельный контракт и весь корень {#contract}
+
+`algopack://fo/tradestats` даёт статистику конкретной поставки. Поле `oi_close` относится к ней. Поле `im` из таблицы само по себе не меняет [модель ГО](/language/strategy-language/futures-margin#margin). Данные [`algopack://fo/futoi`](/language/strategy-language/futures-open-interest) относятся ко всему корню.
+
+### Настроенный источник
+
+`algopack_dataset(context, dataset, market="eq", granularity="1d", fields=None, start_date=None, end_date=None, name=None)` создаёт источник без сетевого запроса. По умолчанию окно и календарь берутся из `context.clock`. Для истории до начала симуляции задайте `start_date` явно.
+
+```python
+from datetime import timedelta
+from zipfinam import algopack_dataset
+
+
+async def initialize(context):
+    context.series = await context.continuous_future("Si@RTSX")
+    context.flow = algopack_dataset(
+        context, "tradestats", market="fo", granularity="5min",
+        fields=["vol", "oi_close"], name="futures_flow",
+    )
+
+
+async def handle_data(context, data):
+    context.record(contract_code=None, interval_volume=None, open_interest=None)
+    active = await data.current_contract(context.series)
+    if active is None:
+        return
+    bars = await data.history(
+        assets=[active], fields=["vol", "oi_close"], bar_count=12,
+        frequency=timedelta(minutes=5), data_source=context.flow,
+    )
+    if bars is None or bars.is_empty() or not {"vol", "oi_close"} <= set(bars.columns):
+        return
+    last = bars.sort("date").row(-1, named=True)
+    context.record(contract_code=active.symbol, interval_volume=last["vol"],
+                   open_interest=last["oi_close"])
+
+
+def analyze(context, perf):
+    print(perf.reindex(columns=["contract_code", "interval_volume", "open_interest"]).tail())
+```
+
+`granularity="5min"` выбирает исходные интервалы таблицы. `frequency=timedelta(minutes=5)` задаёт запрашиваемую частоту истории. Частота вызова `handle_data` зависит от [таймфрейма бэктеста](/language/writing-strategies/timeframes-and-history).
+
+## Когда строка доступна {#publication}
+
+- Для пятиминутных строк используется конец интервала по Москве. Если `systime` позже него не более чем на час, момент доступности сдвигается до `systime`. Более длинную задержку код считает перезаписью и оставляет время интервала. Это допущение модели.
+- У дневной строки момент доступности приходится на конец московских суток или на более позднюю учтённую публикацию. Дневной итог нельзя использовать для решения в той же дневной сессии.
+- `data.current` выбирает по каждому `sid` последнюю строку, доступную **строго раньше** момента запроса. Проверьте `date`, если важна свежесть данных.
+
+После чтения выведите `context.flow.mount_report`. Счётчики `instruments_loaded`, `instruments_empty` и `instruments_skipped` различают успешную загрузку, пустой ответ и пропущенный листинг. `rows_held_to_publication` и `rows_with_a_rewritten_systime` показывают, как обработаны метки публикации.

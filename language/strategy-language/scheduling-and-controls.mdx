@@ -1,158 +1,117 @@
 ---
-title: "Расписание и ограничения"
-description: "Запуск функций в заданное время и применение правил управления рисками"
+title: "1.2. Расписание и ограничения"
+description: "Правила даты и времени, очередность функций, лимиты заявки и счёта, отмена в конце сессии"
 ---
 
-Используйте функции по расписанию или фильтры по календарю, если стратегия должна действовать в определённое время, а не на каждом баре. Используйте ограничения, чтобы проверять правила управления рисками до того, как заявка будет принята.
+## Планирование вызовов {#schedule}
 
-## Фильтры по календарю
-
-Самый простой способ ребалансироваться раз в неделю или месяц — проверка в начале `handle_data`:
+`context.schedule_function(func, date_rule=None, time_rule=None, half_days=True, calendar=None)` регистрирует асинхронную функцию. Передайте саму функцию без скобок. Вызов регистрации синхронный.
 
 ```python
-async def handle_data(context, data):
-    if not context.is_month_start():     # или context.is_week_start()
-        return
-    ...
-```
-
-Обе функции читают торговый календарь симуляции, поэтому праздники Мосбиржи учитываются без арифметики дат. Это обычные вызовы, без `await`.
-
-## Функции по расписанию
-
-### `context.schedule_function(func, date_rule=None, time_rule=None, half_days=True, calendar=None)`
-
-Регистрирует асинхронную функцию с той же сигнатурой, что у `handle_data`.
-
-```python
+from ziplime.api import date_rules, time_rules
 from ziplime.finance.execution import MarketOrder
-from ziplime.utils.events import date_rules, time_rules
 
 
 async def initialize(context):
-    context.asset = await context.symbol("SBER@MISX")
+    context.stock = await context.symbol("SBER@MISX")
     context.schedule_function(
         rebalance,
-        date_rule=date_rules.week_start(),
-        time_rule=time_rules.market_open(minutes=30),
+        date_rule=date_rules.month_start(),
+        time_rule=time_rules.market_open(minutes=15),
     )
 
 
 async def rebalance(context, data):
-    await context.order_target_percent(context.asset, 1.0, style=MarketOrder())
+    stock = context.stock
+    if data.can_trade([stock]).iloc[0] and not context.get_open_orders(stock):
+        await context.order_target_percent(stock, 0.2, style=MarketOrder())
 ```
 
-- `date_rule` по умолчанию — каждый торговый день.
-- `time_rule` работает на **любой внутридневной частоте** — 1 минута, 5 минут, час. В дневном запуске на сессию приходится один бар, поэтому правило времени игнорируется.
-- Передавайте правило времени по имени параметра. Правило времени на месте `date_rule` принимается с предупреждением.
+В первый торговый день месяца движок вызовет `rebalance` на первом подходящем баре. В дневной симуляции `time_rule` игнорируется. Внутри бара сначала работает `handle_data`, затем запланированные функции в порядке регистрации.
 
-## Правила дат
+<Tip>
+  `schedule_function` оборачивает правило в `OncePerDay`. Даже с `time_rules.every_minute()` функция сработает максимум один раз за день. Для каждого бара используйте `handle_data`.
+</Tip>
 
-```python
-from ziplime.utils.events import date_rules
-```
+### Правила даты
 
-| Правило | Значение |
+| Правило | Сессия |
 | --- | --- |
-| `date_rules.every_day()` | Каждый торговый день |
-| `date_rules.week_start(days_offset=0)` | N-й торговый день каждой недели |
-| `date_rules.week_end(days_offset=0)` | За N торговых дней до конца недели |
-| `date_rules.month_start(days_offset=0)` | N-й торговый день каждого месяца |
-| `date_rules.month_end(days_offset=0)` | За N торговых дней до конца месяца |
+| `date_rules.every_day()` | Каждый торговый день, по умолчанию |
+| `date_rules.week_start(days_offset=0)`, `date_rules.week_end(days_offset=0)` | Начало или конец недели |
+| `date_rules.month_start(days_offset=0)`, `date_rules.month_end(days_offset=0)` | Начало или конец месяца |
+| `date_rules.quarter_start(days_offset=0)`, `date_rules.quarter_end(days_offset=0)` | Начало или конец квартала |
 
-## Правила времени
+`days_offset` считает торговые дни от границы внутрь периода. Например, `month_end(days_offset=1)` означает предпоследнюю сессию месяца. `half_days=False` исключает сокращённые сессии. `calendar=None` использует календарь запуска. Отдельно принимаются только константы `calendars.US_EQUITIES` и `calendars.US_FUTURES` из `ziplime.api`. Для Мосбиржи задайте нужный [календарь запуска](/language/strategy-language/venues-and-calendars).
 
-```python
-from ziplime.utils.events import time_rules
-```
+### Правила времени
 
-| Правило | Значение |
-| --- | --- |
-| `time_rules.market_open(hours=0, minutes=30)` | После открытия рынка |
-| `time_rules.market_close(minutes=15)` | До закрытия рынка |
-| `time_rules.every_minute()` | Каждый бар внутридневного запуска |
+- `time_rules.every_minute()` разрешает любой бар. Это значение по умолчанию.
+- `time_rules.market_open(offset=None, hours=None, minutes=None)` отсчитывает минуты от первой торговой минуты, считая её первой. Без аргументов подходит первая минута.
+- `time_rules.market_close(offset=None, hours=None, minutes=None)` отсчитывает интервал назад от закрытия. Без аргументов это одна минута.
 
-Смещение должно быть от 1 минуты до 12 часов.
+Укажите `offset=timedelta(minutes=30)` или `hours=...` и `minutes=...`. Смешивать способы нельзя. Допустим интервал от минуты до 12 часов включительно. Срабатывание возможно только на существующем баре. Если шаг равен пяти минутам, последнего бара в минуте перед закрытием может не быть.
 
-## Календари
+Для собственного правила есть `context.add_event(rule, callback)`. Оно проверяет `rule.should_trigger(dt)` на каждом баре без автоматической обёртки `OncePerDay`.
 
-`schedule_function` по умолчанию использует торговый календарь симуляции — для Мосбиржи это `XMOS`, который вы передали при запуске. Параметр `calendar` принимает только американские значения `calendars.US_EQUITIES` и `calendars.US_FUTURES`, любое другое значение вызывает ошибку. Поэтому для стратегий на Мосбирже `calendar` не передавайте:
+## Ограничения заявок {#order-controls}
 
-```python
-context.schedule_function(
-    rebalance,
-    date_rule=date_rules.month_end(),
-    time_rule=time_rules.market_close(minutes=30),
-)
-```
-
-О запусках, которые объединяют несколько площадок — например, акции `MISX` и фьючерсы `RTSX`, — читайте в разделе [«Площадки и календари»](/language/strategy-language/venues-and-calendars).
-
-## Какая функция для чего
-
-| Функция | Можно выставлять заявки? | Как объявлять | Типичное использование |
-| --- | --- | --- | --- |
-| `before_trading_start` | Нет | `async def` | Подготовить набор инструментов, сбросить дневное состояние, получить результаты пайплайна |
-| Функция по расписанию | Да | `async def` | Ребалансировка, выход, снижение риска в заданное время |
-| `handle_data` | Да | `async def` | Торговая логика на каждом баре |
-
-## Торговые ограничения
-
-Ограничения задаются в `initialize` и проверяются для каждой заявки до её размещения. Начиная с 2.10.3 они **действительно применяются** — прежние версии принимали лимиты, но не соблюдали ни одного.
+Зарегистрируйте проверки в `initialize`. Они выполняются до отправки заявки. Учитывается уже исполненная позиция, поэтому проверяйте и [открытые заявки](/language/strategy-language/orders).
 
 ```python
 async def initialize(context):
+    context.stock = await context.symbol("SBER@MISX")
     context.set_long_only()
-    context.set_max_leverage(1.5)
-    context.set_max_position_size(asset=None, max_shares=10_000, max_notional=5_000_000)
-    context.set_max_order_size(asset=None, max_shares=5_000, max_notional=2_500_000)
+    context.set_max_order_size(asset=context.stock, max_shares=100)
+    context.set_max_position_size(max_shares=500)
     context.set_max_order_count(10)
+    context.set_max_leverage(1.5)
 ```
 
-| Ограничение | Что ограничивает |
+| Вызов | Проверка |
 | --- | --- |
-| `set_long_only(on_error="fail")` | Ни одна заявка не может открыть короткую позицию |
-| `set_max_leverage(max_leverage)` | Плечо счёта. `run_simulation(max_leverage=...)` и `ziplime run --max-leverage` тоже его регистрируют (по умолчанию 1.0) |
-| `set_min_leverage(min_leverage, grace_period)` | Минимальное плечо после льготного периода |
-| `set_max_position_size(asset=None, max_shares=None, max_notional=None, on_error="fail")` | Абсолютный размер позиции — по инструменту или для всех при `asset=None` |
-| `set_max_order_size(asset=None, max_shares=None, max_notional=None, on_error="fail")` | Размер любой отдельной заявки |
-| `set_max_order_count(max_count, on_error="fail")` | Число заявок за день |
-| `set_asset_restrictions(restrictions, on_error="fail")` | Список запрещённых инструментов |
+| `context.set_long_only(on_error="fail")` | После исполнения заявки количество не должно стать отрицательным |
+| `context.set_max_order_size(asset=None, max_shares=None, max_notional=None, on_error="fail")` | Абсолютное количество в одной заявке |
+| `context.set_max_position_size(asset=None, max_shares=None, max_notional=None, on_error="fail")` | Абсолютное количество в позиции с учётом заявки |
+| `context.set_max_order_count(max_count, on_error="fail")` | Число проверяемых заявок за дату симуляции. Счётчик увеличивается до исполнения |
+| `context.set_asset_restrictions(restrictions, on_error="fail")` | Запрет заявок по заданным листингам |
+| `context.register_trading_control(control)` | Добавляет собственный `TradingControl` с асинхронным методом `validate` |
 
-`max_notional` задаётся в валюте портфеля — для рублёвых инструментов в рублях.
+При `asset=None` ограничение размера применяется к каждому инструменту. Должен быть задан хотя бы один предел. `on_error="fail"` вызывает `TradingControlViolation`, а `"log"` пишет ошибку в журнал и допускает дальнейшую обработку.
 
-### Поведение при нарушении
+<Warning>
+  В 2.12.0 обе проверки `max_notional` вызывают `current(asset, "price")` со скалярными аргументами, хотя `BarData` ожидает списки и возвращает фрейм. Используйте `max_shares`. Если нужен денежный предел, дополнительно проверьте сумму в обработчике перед отправкой.
+</Warning>
 
-При `on_error="fail"` (по умолчанию) заявка-нарушитель вызывает `TradingControlViolation`. При `on_error="log"` нарушение записывается в журнал как ошибка, а заявка проходит.
-
-## Запрет на инструменты
+### Ограничения по инструментам
 
 ```python
 from ziplime.finance.asset_restrictions import StaticRestrictions
 
 
 async def initialize(context):
-    restricted = StaticRestrictions([context.restricted_asset])
-    context.set_asset_restrictions(restricted)
+    blocked = await context.symbol("GAZP@MISX")
+    context.set_asset_restrictions(StaticRestrictions([blocked]))
 ```
 
-Для запрещённых инструментов `data.can_trade` тоже возвращает `False`.
+Для изменений во времени используйте `HistoricalRestrictions` со списком `Restriction(asset, effective_date, state)`. Состояния — `RESTRICTION_STATES.FROZEN` и `RESTRICTION_STATES.ALLOWED`. `data.can_trade` привязан к ограничениям на момент создания `BarData`. Добавленный позднее запрет проверяется при отправке, даже если `can_trade` вернул `True`.
 
-## Политики отмены
+## Ограничения счёта {#account-controls}
+
+`context.set_max_leverage(max_leverage)` регистрирует проверку валового плеча **в конце сессии**. Превышение вызывает `AccountControlViolation`. Эта проверка сама по себе не уменьшает заявку.
+
+`context.register_account_control(control)` добавляет собственную проверку `AccountControl`. `context.set_min_leverage(min_leverage, grace_period)` объявлен в API, но обращается к отсутствующему у стандартного `TradingAlgorithm` полю `sim_params`. В этой версии не используйте его в обычном запуске.
+
+## Политика отмены {#cancellation}
+
+`context.set_cancel_policy(cancel_policy)` вызывается в `initialize`. По умолчанию `NeverCancel()` оставляет остатки открытыми. `EODCancel(warn_on_cancel=True)` отменяет открытые заявки в конце сессии.
 
 ```python
-from ziplime.finance.cancel_policy import EODCancel, NeverCancel
+from ziplime.finance.cancel_policy import EODCancel
 
 
 async def initialize(context):
-    context.set_cancel_policy(EODCancel(warn_on_cancel=True))
+    context.set_cancel_policy(EODCancel())
 ```
 
-| Политика | Значение |
-| --- | --- |
-| `EODCancel(warn_on_cancel=True)` | Отменять открытые заявки в конце сессии |
-| `NeverCancel()` | Оставлять открытые заявки, пока они не исполнены или не отменены |
-
-## Комиссии и проскальзывание
-
-Расходы относятся к запуску, а не к стратегии: передавайте их в `run_simulation(...)` или CLI. Подробнее — в разделе [«Расходы и комиссии»](/language/writing-strategies/costs-and-commissions).
+При дневных барах и исполнении на следующем баре эта политика может снять заявку раньше первой попытки исполнения. Правила задания комиссии и проскальзывания описаны на [отдельной странице](/language/writing-strategies/costs-and-commissions).

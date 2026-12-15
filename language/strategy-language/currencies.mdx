@@ -1,0 +1,69 @@
+---
+title: "5.1. Валюты и денежные потоки"
+description: "Как оценить заявки в рублях и сопоставить стоимость позиций с денежными потоками"
+---
+
+Валюта котировки инструмента, валюта счёта и валюта оценки могут различаться. Для [фьючерсов](/language/strategy-language/futures-margin) отдельно учитывайте валюту обеспечения.
+
+## Валюта инструмента {#reporting}
+
+Сохраните `context.stock = await context.symbol("SBER@MISX")` в `initialize`. Этот фрагмент для `handle_data` показывает валюту котировки и сумму доступных денег портфеля.
+
+```python
+print(context.stock.symbol, context.stock.quote.asset_name)
+context.record(cash_at_bar=context.portfolio.cash)
+```
+
+Для пересчёта в другую валюту нужен доступный на момент бара курс. Если он отсутствует или устарел, проверьте дату оценки и валютную пару. Методы инвестиционного учёта ниже применимы только при поддержке такого расчёта в выбранном режиме.
+
+## Оценка заявок {#valuation}
+
+`await context.value_orders(orders, currency, price_basis=OrderPriceBasis.MARKET, quantity_basis=OrderQuantityBasis.SUBMITTED)`
+
+`orders` — список объектов `Order`. Метод оценивает их на момент симуляции и возвращает `OrderValuations` с полями `currency`, `valuation_at`, `orders`, `gross_value` и `net_value`. Оценка не изменяет заявку.
+
+```python
+from ziplime.finance.domain.order_price_basis import OrderPriceBasis
+from ziplime.finance.domain.order_quantity_basis import OrderQuantityBasis
+
+pending = context.get_open_orders(context.stock)
+if pending:
+    values = await context.value_orders(
+        pending, "RUB",
+        price_basis=OrderPriceBasis.MARKET,
+        quantity_basis=OrderQuantityBasis.REMAINING,
+    )
+    context.record(pending_gross_rub=values.gross_value)
+```
+
+| Параметр | Варианты |
+| --- | --- |
+| `price_basis` | `MARKET` использует доступное закрытие с меткой времени. `LIMIT` требует `order.limit` у каждой заявки |
+| `quantity_basis` | `SUBMITTED` берёт `amount` целиком. `REMAINING` берёт `amount - filled` |
+
+В каждом элементе `values.orders` поле `monetary` содержит исходную оценку `native_value` и `native_currency`, результат `value` и `currency`, цену `reference_price`, время цены `price_at` и данные о курсе `fx`.
+
+## Результат инвестиций {#pnl}
+
+При включённом инвестиционном учёте движок хранит исторические затраты и последовательно списывает партии по методу FIFO.
+
+| Метод | Что возвращает |
+| --- | --- |
+| `await context.investment_pnl(currency, exchange_name=None, trading_account_id=None)` | `InvestmentSnapshot` для выбранных счетов |
+| `await context.value_positions(currency)` | Тот же снимок без фильтров |
+| `context.investment_history()` | `InvestmentHistory` с событиями `events`, движением денег `cash_events` и ожидаемым доходом `income_due` |
+
+```python
+snapshot = await context.investment_pnl("RUB")
+context.record(investment_result=snapshot.total_pnl, holding_cost=snapshot.historical_cost)
+for item in snapshot.positions:
+    print(item.key, item.quantity, item.market_value, item.unrealized_pnl)
+```
+
+В снимке `total_pnl` — сумма `realized_pnl`, `unrealized_pnl` и `income`. Отдельно доступны `fees` и `market_value`. В отчёте `pnl` отражает изменение за период, инвестиционные показатели накопительные. Курсовая разница по свободным деньгам учитывается отдельно в `cash_fx_pnl`. Восстановление истории требует согласованных позиций и котировок с временными метками.
+
+## Внешние деньги и обмен {#cash}
+
+- `await context.fund_account(amount, currency, exchange_name, trading_account_id, event_id=None)` отражает пополнение при положительном `amount` или вывод при отрицательном. Сам перевод не включается в прибыль.
+- `await context.exchange_currency(source_currency, currency, sold, received, exchange_name=None, trading_account_id=None, execution_id=None)` записывает **уже исполненный обмен** в учёте. Передайте две разные валюты и фактические положительные суммы продажи и получения. Этот вызов не отправляет биржевую заявку.
+Значения `exchange_name` и `trading_account_id` берите из [ключа позиции](/language/strategy-language/portfolio-and-recording). Указывайте `event_id` или `execution_id` для однозначной привязки к событию.

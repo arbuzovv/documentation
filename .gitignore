@@ -1,0 +1,9 @@
+# Local library checkouts used to verify the documentation
+/source_of_library/
+
+# Preview, development environments and OS metadata
+/.mintlify/
+node_modules/
+.venv/
+__pycache__/
+.DS_Store

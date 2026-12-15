@@ -1,15 +1,15 @@
 ---
-title: "Миграция с классического Zipline"
+title: "14.6. Пример переноса с Zipline"
 description: "Асинхронные функции, DataFrame Polars, стили исполнения и запуск Ziplime"
 ---
 
-Ziplime сохраняет событийную модель стратегий классического Zipline и zipline-reloaded, но не является заменой один к одному. Главные отличия: асинхронные функции стратегии, фреймы Polars, явные стили исполнения и исполнение на следующем баре по умолчанию.
+При переносе стратегии из Zipline или zipline-reloaded проверьте типы обработчиков, способ чтения данных и момент исполнения. В примерах ниже пары «Классический Zipline» и «ZipLime» показывают, как меняется один и тот же код.
 
 ## Что остаётся прежним
 
 - Постоянное состояние стратегии хранится в `context`.
 - `initialize` настраивает, `handle_data` торгует бар за баром.
-- `schedule_function` с `date_rules` и `time_rules`, `record`, `order_target_percent`, пайплайны, торговые ограничения.
+- Сохранились `schedule_function` с `date_rules` и `time_rules`, `record`, `order_target_percent` и торговые ограничения. Для Pipeline есть [ограничения совместимости](/language/strategy-language/pipelines).
 
 ## Краткая таблица соответствий
 
@@ -25,13 +25,13 @@ Ziplime сохраняет событийную модель стратегий 
 | `data.can_trade(asset)` | `data.can_trade([asset])[asset]` |
 | `order(asset, 100)` | `await context.order(asset, 100, style=MarketOrder())` |
 | `order_target_percent(asset, 0.5)` | `await context.order_target_percent(asset, 0.5, style=MarketOrder())` |
-| `context.portfolio.positions[asset].amount` | `await context.portfolio.get_asset_positions_amount(asset)` |
-| pandas из `data.*` | Polars из `data.*` |
-| `run_algorithm(...)` | `ziplime run ...` или `run_simulation(...)` |
+| `context.portfolio.positions[asset].amount` | Синтаксис сохранён для однозначной позиции. Для суммы по счетам используйте `await context.portfolio.get_exchange_asset_positions_amount(asset)` |
+| pandas из `data.current` и `data.history` | `polars.DataFrame`. Для `data.can_trade` сохраняется `pandas.Series` |
+| `run_algorithm(...)` | В редакторе нажмите **«Запуск»** |
 
 ## Импорты
 
-Импортируйте то, что используете: файл алгоритма — обычный модуль Python. Предпочитайте методы `context` функциям `zipline.api`:
+Файл алгоритма — обычный модуль Python. Для примеров ниже импортируйте стиль заявки и правила расписания.
 
 ```python
 from ziplime.finance.execution import MarketOrder
@@ -42,9 +42,9 @@ from ziplime.utils.events import date_rules, time_rules
 
 ## Функции жизненного цикла
 
-Классический Zipline:
+Классический Zipline
 
-```python
+```python Zipline
 def initialize(context):
     context.asset = symbol("SBER")
 
@@ -55,7 +55,7 @@ def handle_data(context, data):
         order_target_percent(context.asset, 1.0)
 ```
 
-Ziplime:
+ZipLime
 
 ```python
 from ziplime.finance.execution import MarketOrder
@@ -66,17 +66,21 @@ async def initialize(context):
 
 
 async def handle_data(context, data):
+    if not data.can_trade([context.asset]).iloc[0]:
+        return
     current = await data.current(assets=[context.asset], fields=["close"])
+    if current.is_empty() or current["close"][0] is None:
+        return
     price = current["close"][0]
 
-    if price > 300:
+    if price > 300 and not context.get_open_orders(context.asset):
         await context.order_target_percent(context.asset, 1.0, style=MarketOrder())
 ```
 
 `before_trading_start` объявляйте через `async def`, чтобы в ней можно было ждать чтения данных. `analyze(context, perf)` остаётся обычным `def`, а `perf` по-прежнему DataFrame pandas.
 
 <Warning>
-  Пропущенный `await` не вызывает ошибку. Вызов возвращает корутину, которая так и не выполнится, и перенесённая стратегия молча не выставляет ни одной заявки.
+  Без `await` асинхронный вызов возвращает корутину. Отправка заявки произойдёт только при её выполнении.
 </Warning>
 
 ## Рыночные данные
@@ -85,11 +89,12 @@ Ziplime ожидает списки и возвращает DataFrame Polars с�
 
 ```python
 history = await data.history(assets=[asset], fields=["close"], bar_count=20)
-mean_close = history["close"].mean()
-last_close = history["close"][-1]
+if history.height == 20 and not history["close"].null_count():
+    mean_close = history["close"].mean()
+    last_close = history["close"][-1]
 ```
 
-У фрейма Polars нет `.iloc`, `.loc`, `.at` и `.iat`. Если старый код завязан на pandas, явно преобразуйте фрейм через `history.to_pandas()`; в новом коде предпочитайте выражения Polars.
+У фрейма Polars нет `.iloc`, `.loc`, `.at` и `.iat`. Если старый код завязан на pandas, явно преобразуйте фрейм через `history.to_pandas()`. Для расчётов прямо во фрейме используйте выражения Polars.
 
 `data.history` не включает текущий бар. Если сигналу он нужен, прочитайте его через `data.current`.
 
@@ -105,15 +110,16 @@ await context.order(asset, 100, style=LimitOrder(limit_price=300.0))
 await context.order_value(asset, 50_000, limit_price=300.0)
 ```
 
-Многие ребалансировщики на Zipline проходят циклом по `order_target_percent`, а затем закрывают оставшееся. `context.rebalance(weights)` делает и то и другое:
+Метод [`await context.rebalance(weights)`](/language/strategy-language/orders) приводит позиции к заданным весам и закрывает доступные позиции, которых нет в словаре. Если при пустом отборе нужно сохранить портфель, пропустите вызов.
 
 ```python
-await context.rebalance({asset: 1.0 / len(winners) for asset in winners})
+if winners:
+    await context.rebalance({asset: 1.0 / len(winners) for asset in winners})
 ```
 
 ## Момент исполнения меняет результаты
 
-CLI и MCP-сервер по умолчанию исполняют заявки **на следующем баре**; в типичной настройке Zipline исполнение шло на том же баре. Перенесённый бэктест будет отличаться — эта разница и есть заглядывание в будущее, которое было в старой настройке. `run_simulation` по-прежнему по умолчанию исполняет на том же баре — передайте `same_bar_execution=False`, чтобы сравнивать сопоставимое.
+Найдите одно и то же решение в двух бэктестах. Сравните время сигнала, создания заявки и сделки. Если исходная система исполняла заявку на следующем баре, а в новом отчёте сделка прошла в тот же день, проверьте [порядок событий](/language/introduction/under-the-hood).
 
 ## Тикеры
 
@@ -133,6 +139,7 @@ from ziplime.utils.events import date_rules, time_rules
 
 
 async def initialize(context):
+    context.asset = await context.symbol("SBER@MISX")
     context.schedule_function(
         rebalance,
         date_rule=date_rules.month_end(),
@@ -141,14 +148,15 @@ async def initialize(context):
 
 
 async def rebalance(context, data):
-    await context.order_target_percent(context.asset, 1.0, style=MarketOrder())
+    if data.can_trade([context.asset]).iloc[0] and not context.get_open_orders(context.asset):
+        await context.order_target_percent(context.asset, 1.0, style=MarketOrder())
 ```
 
-Правила времени работают на любой внутридневной частоте; в дневном запуске правило времени игнорируется. Для простой еженедельной или ежемесячной ребалансировки часто достаточно строки `if not context.is_month_start(): return` в начале `handle_data`.
+В дневном запуске правило времени игнорируется. Во внутридневном запуске функция сработает один раз в день на первом подходящем баре. `is_month_start()` возвращает `True` на каждом баре первой сессии месяца.
 
 ## Портфель
 
-Позиции хранятся с ключом по бирже, счёту и листингу, поэтому пользуйтесь вспомогательными методами:
+В 2.12.0 `context.portfolio.positions.get(asset)` поддерживает поиск по листингу. Если он есть на нескольких счетах, используйте полный ключ `(exchange_name, trading_account_id, asset)` или методы [портфеля](/language/strategy-language/portfolio-and-recording).
 
 ```python
 cash = context.portfolio.cash
@@ -158,25 +166,17 @@ value = await context.portfolio.get_asset_positions_value(asset)
 
 ## Пайплайны
 
-Pipeline API похож на Zipline — `Pipeline`, `EquityPricing`, `CustomFactor`, фильтры, `attach_pipeline`, `pipeline_output`. Цены через `EquityPricing` — стандартный путь; собственным наборам данных нужны собственные загрузчики. Для альтернативных данных обычно проще [данные на момент публикации](/language/strategy-language/point-in-time-datasets) — например, MOEX AlgoPack.
+Стандартный запуск в 2.12.0 не обеспечивает полный расчёт [Pipeline](/language/strategy-language/pipelines). Для отбора и ранжирования в обычной симуляции используйте [векторные сигналы](/language/strategy-language/vectorized-signals) и [данные на момент публикации](/language/strategy-language/point-in-time-datasets).
 
 ## Запуск перенесённого алгоритма
 
-```bash
-ziplime ingest-assets -p finam
-ziplime ingest -p finam -c XMOS -b moex -s SBER@MISX,GAZP@MISX \
-  --start-date 2015-01-01 --end-date 2025-12-31
-ziplime run -f my_migrated_algo.py -b moex -s SBER@MISX,GAZP@MISX -c XMOS \
-  --start-date 2016-01-01 --end-date 2025-12-31 --capital-base 1000000
-```
-
-Или из Python через `run_simulation(...)` — там же задаётся процентная комиссия, см. [«Установка и запуск»](/language/introduction/install-and-run).
+Откройте [«Бэктестинг»](https://ziplime.finam.ru/strategies/backtest), создайте стратегию и вставьте код из блока **ZipLime**. Выберите период, таймфрейм и начальный капитал, как в исходном расчёте. Нажмите **«Запуск»** и сравните первые заявки, сделки и [расходы](/language/writing-strategies/costs-and-commissions).
 
 ## Полный пример «до и после»
 
-Классический Zipline:
+Классический Zipline
 
-```python
+```python Zipline
 from zipline.api import order_target_percent, record, symbol
 
 
@@ -198,7 +198,7 @@ def handle_data(context, data):
     record(price=price, mean_price=mean_price)
 ```
 
-Ziplime:
+ZipLime
 
 ```python
 from ziplime.finance.execution import MarketOrder
@@ -213,10 +213,13 @@ async def handle_data(context, data):
     history = await data.history(
         assets=[context.asset], fields=["close"], bar_count=context.window,
     )
-    if len(history) < context.window:
+    if history.height < context.window or history["close"].null_count():
+        return
+    if not data.can_trade([context.asset]).iloc[0]:
         return
     current = await data.current(assets=[context.asset], fields=["close"])
-
+    if current.is_empty() or current["close"][0] is None:
+        return
     price = current["close"][0]
     mean_price = history["close"].mean()
     target = 1.0 if price > mean_price else 0.0
@@ -229,11 +232,11 @@ async def handle_data(context, data):
 
 ## Чек-лист миграции
 
-- Объявите `initialize`, `handle_data`, `before_trading_start` и функции по расписанию через `async def`; `analyze` оставьте обычным `def`.
+- Объявите `initialize`, `handle_data`, `before_trading_start` и функции по расписанию через `async def`. Для `analyze` оставьте обычный `def`.
 - Добавьте `await` к поиску инструментов, чтению данных, заявкам и отменам.
-- Передавайте списки в `data.current` и `data.history`; замените индексацию pandas на Polars.
+- Передавайте списки в `data.current` и `data.history` и замените индексацию pandas на Polars.
 - Добавьте в заявки стиль исполнения, например `MarketOrder()`.
-- Замените `portfolio.positions[asset]` вспомогательными методами портфеля.
+- Для позиции на нескольких счетах укажите полный ключ или способ суммирования.
 - Сопоставьте тикеры с площадками Мосбиржи (`SBER@MISX`) и используйте календарь `XMOS`.
-- Пересоберите данные: `ziplime ingest-assets -p finam`, затем `ziplime ingest -p finam`.
-- Ожидайте других цифр из-за исполнения на следующем баре и действующих ограничений; задайте реальную комиссию.
+- В [настройках бэктеста](/language/introduction/install-and-run) сверьте таймфрейм, период и капитал.
+- Перед сравнением результатов согласуйте цены исполнения, время заявки, ограничения и комиссии.

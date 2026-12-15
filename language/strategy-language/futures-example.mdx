@@ -1,0 +1,69 @@
+---
+title: "6.5. Пример переноса позиции"
+description: "Бэктест по Si в редакторе ZipLime. Смена активной поставки и проверка сделок"
+---
+
+Стратегия один раз задаёт цель в один контракт по непрерывной серии `Si`. При смене активной поставки движок пытается закрыть прежний контракт и открыть следующий. В коде можно сравнить выбор по экспирации с выбором по дате автоматического закрытия.
+
+## Код для редактора {#files}
+
+В [«Бэктестинге»](https://ziplime.finam.ru/strategies/backtest) создайте стратегию и вставьте блок целиком. Выберите **1д** и период **1 год**, чтобы захватить несколько смен поставки. Начните с учебного капитала 1 000 000 ₽.
+
+```python
+from ziplime.finance.execution import MarketOrder
+
+
+async def initialize(context):
+    context.si = await context.continuous_future(
+        "Si", mic="RTSX", roll="calendar", roll_before_days=7
+    )
+    context.submitted = False
+
+
+async def handle_data(context, data):
+    cf = context.si
+    active = await data.current_contract(cf)
+    if active is None:
+        return
+
+    front = await context.front_contract("Si", mic="RTSX", roll_before_days=7)
+    held = await context.portfolio.get_asset_positions_amount(cf)
+    context.record(
+        selected=front.symbol if front else None,
+        active=active.symbol,
+        contracts=held,
+        margin=context.futures_margin_requirement(currency="RUB"),
+    )
+    if context.submitted or held or not data.can_trade([active]).iloc[0]:
+        return
+    order = await context.order_target(cf, 1, style=MarketOrder())
+    context.submitted = order is not None
+
+
+def analyze(context, perf):
+    columns = ["selected", "active", "contracts", "margin"]
+    rows = perf.reindex(columns=columns)
+    changes = rows["active"].notna() & rows["active"].ne(rows["active"].shift())
+    print(rows.loc[changes].to_string())
+    for day, fills in perf["transactions"].items():
+        for fill in fills:
+            print(day.date(), fill.asset.symbol, fill.amount, fill.price)
+```
+
+`context.submitted` предотвращает повторную отправку после создания первой заявки. Если она не исполнится, позиция не появится. Для переноса движку нужна уже открытая позиция по непрерывной серии.
+
+## Как проверить перенос {#result}
+
+Нажмите **«Запуск»**. Найдите в выводе дату, когда `active` впервые изменился. Сопоставьте её с соседними сессиями в отчёте.
+
+| Где смотреть | Что проверить |
+| --- | --- |
+| `selected` и `active` | `front_contract` ориентируется на `expiration_date`, а `current_contract` при календарном переходе — на `auto_close_date`. Тикеры могут меняться в разные дни |
+| **Заявки** | Сначала появляется цель в один контракт. При переносе движок создаёт заявки на закрытие старой поставки и открытие новой |
+| **Сделки** | При полном исполнении одним объёмом найдите продажу одного старого контракта и покупку одного нового. Проверьте тикеры, даты и цены обеих сделок |
+| **Портфель** | После завершения переноса по старому тикеру должно остаться ноль контрактов, по новому — один |
+| `contracts` и `margin` | Суммарное количество по корню и [требование по ГО](/language/strategy-language/futures-margin#margin) на момент вызова обработчика |
+
+Например, в историческом окне за июнь 2024 года при смене `SiM4` на `SiU4` ищите сделку `−1` по `SiM4` и `+1` по `SiU4`. Значение `contracts` до и после переноса может оставаться равным `1`. Поэтому проверяйте отдельные тикеры.
+
+Если переноса нет, проверьте исполнение первой заявки, доступность [обеих поставок](/language/strategy-language/futures-contracts#bars) и наличие баров после даты перехода. Для сравнения измените `roll_before_days` с `7` на `3` в обоих вызовах и повторите расчёт на том же периоде.

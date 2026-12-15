@@ -1,180 +1,146 @@
 ---
-title: "Заявки"
-description: "Размещение, приведение к целевому значению, ребалансировка и отмена заявок через context"
+title: "4. Заявки и ребалансировка"
+description: "Количество, сумма, доля, целевая позиция, стили исполнения, открытые заявки и отмена"
 ---
 
-Заявки — асинхронные вызовы `context`. Выставляйте их в `handle_data` или в функциях по расписанию, но не в `initialize` и не в `before_trading_start`.
+Отправляйте заявки из `handle_data` или асинхронной функции по расписанию. Передайте листинг `ExchangeAsset` или [непрерывный фьючерс](/language/strategy-language/continuous-futures). Методы `order*` возвращают `Order` при отправке и `None`, если заявки нет, например после округления до нуля. Исполнение проверяйте отдельно.
+
+## Как выбрать метод {#orders}
+
+Если уже есть 30 акций, `order(stock, 100, ...)` добавит ещё 100. Для позиции **всего в 100 акций** вызовите `order_target(stock, 100, ...)`. При отсутствии других заявок расчёт даст покупку 70 акций.
+
+| Что задаёте | Изменение позиции | Конечная позиция |
+| --- | --- | --- |
+| Бумаги или контракты | [`order`](#amount) | [`order_target`](#amount) |
+| Сумма в валюте портфеля | [`order_value`](#value) | [`order_target_value`](#value) |
+| Доля стоимости портфеля | [`order_percent`](#target-weight) | [`order_target_percent`](#target-weight) |
+
+Все шесть методов вызываются с `await`. Для нескольких позиций используйте [`rebalance`](#rebalance). См. [пример ежемесячной ребалансировки](/language/strategy-language/examples#weights).
+
+### Количество {#amount}
 
 ```python
 from ziplime.finance.execution import MarketOrder
 
-await context.order_target_percent(
-    asset=context.asset,
-    target=0.5,
-    style=MarketOrder(),
-)
+order = await context.order(asset, amount=10, style=MarketOrder())
 ```
 
-## Стили исполнения
+- `await context.order(asset, amount, style, account_id=None, exchange_name=None)` покупает при положительном `amount` и продаёт при отрицательном. Количество приводится к целому. Для реального счёта учитывайте [правила лотности](/language/writing-strategies/live-trading).
+- `await context.order_target(asset, target, style, exchange_name=None)` вычитает из цели исполненную позицию выбранного счёта. `target=0` закрывает позицию.
+
+Параметр `account_id` есть только у `order`. В реальной торговле он должен совпадать со счётом исполнителя. По умолчанию берётся счёт выбранной биржи. `exchange_name` задаёт имя исполнителя, которое в стандартной симуляции равно `"LIME"`.
+
+### Сумма {#value}
+
+- `await context.order_value(asset, value, limit_price=None, stop_price=None, style=None, exchange_name=None)` переводит сумму в количество по текущей цене. `limit_price` и `stop_price` задают условия исполнения.
+- `await context.order_target_value(asset, target, style, exchange_name=None)` переводит целевую сумму в количество и вычитает текущую позицию.
+
+Для фьючерса расчёт учитывает [множитель контракта](/language/strategy-language/futures-margin#notional), для облигации — денежную стоимость одной бумаги. Отсутствующая цена может вызвать `CannotOrderDelistedAsset`. При нулевой цене расчёт количества даёт ноль.
 
 ```python
-from ziplime.finance.execution import (
-    MarketOrder,
-    LimitOrder,
-    StopOrder,
-    StopLimitOrder,
-)
+await context.order_value(asset, 50_000, limit_price=300.0)
 ```
 
-| Стиль | Пример | Значение |
-| --- | --- | --- |
-| `MarketOrder()` | `MarketOrder()` | Исполнение по цене исполнения запуска плюс проскальзывание |
-| `LimitOrder(limit_price)` | `LimitOrder(300.0)` | Покупка не дороже лимита, продажа не дешевле |
-| `StopOrder(stop_price)` | `StopOrder(290.0)` | Становится рыночной заявкой, когда достигнут стоп |
-| `StopLimitOrder(limit_price, stop_price)` | `StopLimitOrder(302.0, 298.0)` | Становится лимитной заявкой, когда достигнут стоп |
+### Доля портфеля {#target-weight}
 
-## Фиксированное количество
+- `await context.order_percent(asset, percent, style, exchange_name=None)` меняет позицию на долю от `context.portfolio.portfolio_value`.
+- `await context.order_target_percent(asset, target, style, exchange_name=None, reserved_percentage_for_fees=0.05)` задаёт итоговую долю. Допустим диапазон от `-1` до `1` включительно. За пределами диапазона возникает `ValueError`.
 
-### `await context.order(asset, amount, style, account_id=None, exchange_name=None)`
+Оба метода оценивают комиссию и возможное исполнение с учётом проскальзывания. Для этого модель должна поддерживать `order_target_percentage_maximum_quantity`. Например, для фьючерса со стандартной `VolatilityVolumeShare` используйте `order_target` с количеством контрактов или `rebalance`. Параметр `reserved_percentage_for_fees` передаётся в расчёт, но в 2.12.0 формула его не использует. Для позиции с другой валютой котировки при включённом инвестиционном учёте задавайте количество явно и используйте [`value_orders`](/language/strategy-language/currencies).
 
-Положительное `amount` — покупка или закрытие короткой позиции; отрицательное — продажа или открытие короткой позиции.
+<Warning>
+  Целевые методы и `rebalance` учитывают исполненные позиции. Открытая заявка на ту же цель может привести к повторной покупке или продаже. Проверяйте остаток до следующей отправки.
+</Warning>
 
 ```python
-await context.order(context.asset, 100, style=MarketOrder())
-await context.order(context.asset, -50, style=MarketOrder())
-await context.order(context.asset, 100, style=LimitOrder(limit_price=300.0))
+from ziplime.finance.execution import MarketOrder
+
+if data.can_trade([asset]).iloc[0] and not context.get_open_orders(asset):
+    await context.order_target_percent(asset, 0.25, style=MarketOrder())
 ```
 
-Количество указывается в бумагах. При реальной торговле через Финам оно округляется вниз до целых лотов — см. [«Реальная торговля через Финам»](/language/writing-strategies/live-trading).
-
-## Фиксированная сумма
-
-### `await context.order_value(asset, value, limit_price=None, stop_price=None, style=None, exchange_name=None)`
-
-Купить или продать инструмент на сумму `value` в валюте портфеля. Передайте либо `style`, либо сокращённые цены: только `limit_price` — лимитная заявка, только `stop_price` — стоп, оба — стоп-лимит, ни одного — рыночная. Совмещение `style` с ценой вызывает ошибку.
+## Стили исполнения {#styles}
 
 ```python
-await context.order_value(context.asset, 50_000)
-await context.order_value(context.asset, 50_000, limit_price=300.0)
+from ziplime.finance.execution import MarketOrder, LimitOrder, StopOrder, StopLimitOrder
 ```
 
-## Целевые значения
-
-### `await context.order_target(asset, target, style, exchange_name=None)`
-
-Привести позицию к целевому числу бумаг или контрактов.
-
-```python
-await context.order_target(context.asset, 200, style=MarketOrder())
-await context.order_target(context.asset, 0, style=MarketOrder())
-```
-
-### `await context.order_target_value(asset, target, style, exchange_name=None)`
-
-Привести позицию к целевой стоимости в валюте портфеля.
-
-### `await context.order_target_percent(asset, target, style, exchange_name=None)`
-
-Привести позицию к целевой доле стоимости портфеля. `target` должен быть от `-1` до `1`. Количество уменьшается на прогнозную комиссию и проскальзывание, чтобы заявка помещалась в денежные средства, от которых она рассчитана.
-
-```python
-await context.order_target_percent(context.sber, 0.25, style=MarketOrder())
-await context.order_target_percent(context.sber, 0.0, style=MarketOrder())
-```
-
-### `await context.order_percent(asset, percent, style, exchange_name=None)`
-
-Заявка на долю стоимости портфеля **в дополнение** к текущей позиции. Это не целевое значение.
-
-## Ребалансировка портфеля
-
-### `await context.rebalance(weights, style=None, exchange_name=None)`
-
-Держать ровно эти веса и ничего больше. Каждый названный листинг приводится к целевому весу, а **каждая не названная позиция закрывается** — эту половину стратегии часто забывают, и бумага, выпавшая из набора, тихо остаётся в портфеле.
-
-```python
-await context.rebalance({listing: 0.1 for listing in winners})
-await context.rebalance({})          # закрыть всё
-```
-
-- Веса — доли стоимости портфеля, как в `order_target_percent`. Их сумма не проверяется на равенство 1.0, потому что фьючерсный портфель по построению использует плечо.
-- `style` по умолчанию — `MarketOrder()`.
-- Позиция, рынок которой в этот момент закрыт, остаётся как есть — без заявок и без закрытия (начиная с 2.11.0). Это важно для портфелей, где акции `MISX` соседствуют с фьючерсами `RTSX` с другими часами торгов.
-- Называйте только листинги, у которых сегодня есть цена: заявка по листингу без цены вызывает ошибку.
-
-## Открытые заявки
-
-### `context.get_open_orders(asset=None)`
-
-Рабочие заявки. Передайте инструмент, чтобы отфильтровать. Отменённые и отклонённые заявки из этого списка удаляются.
-
-```python
-if context.get_open_orders(context.asset):
-    return
-```
-
-### `context.get_order(order_id, exchange_name)`
-
-```python
-order = context.get_order(order_id, exchange_name="MOEX")
-if order is not None:
-    print(order.status, order.filled, order.amount)
-```
-
-### `await context.cancel_order(order_id, exchange_name, relay_status=True)`
-
-```python
-for order in context.get_open_orders(context.asset):
-    await context.cancel_order(order.id, exchange_name=order.exchange_name)
-```
-
-## Возвращаемый объект заявки
-
-Методы заявок возвращают `Order` или `None`, если заявка не выставлена.
-
-| Поле | Значение |
+| Конструктор | Условие |
 | --- | --- |
-| `id` | Идентификатор заявки |
-| `asset` | Листинг в заявке |
-| `amount` | Запрошенное количество |
-| `filled` | Исполненное количество |
-| `open_amount` | Оставшееся количество |
-| `status` | Текущий статус |
-| `commission` | Накопленная комиссия |
-| `dt` | Дата и время последнего обновления |
-| `exchange_name` | Биржа, которой принадлежит заявка |
+| `MarketOrder(same_day_execution=True)` | Рыночная заявка. Сопоставьте [момент её создания и исполнения](#execution) |
+| `LimitOrder(limit_price, tick_size=0.01)` | Верхняя граница цены покупки или нижняя граница продажи |
+| `StopOrder(stop_price, tick_size=0.01)` | После достижения стопа становится рыночной |
+| `StopLimitOrder(limit_price, stop_price, tick_size=0.01)` | После достижения стопа действует лимит |
 
-## Момент исполнения
+`tick_size` задаёт шаг цены. У `order_value` можно опустить `style`. Одна цена создаст соответствующий вид заявки, обе — стоп-лимитную, отсутствие цен — рыночную. Сочетание явного `style` с одной из цен вызывает `ValueError`. Эту же логику реализует `ziplime.finance.execution.make_execution_style(limit_price=None, stop_price=None, style=None)`.
 
-| Где запускается | По умолчанию | Как переключить |
-| --- | --- | --- |
-| `ziplime run` | Следующий бар | `--same-bar-execution` |
-| Локальный MCP-сервер | Следующий бар | — |
-| `run_simulation(...)` | Тот же бар | `same_bar_execution=False` |
+<Accordion title="Округление цен и проверка стиля">
+  `style.get_limit_price(is_buy)` и `style.get_stop_price(is_buy)` возвращают цену с учётом шага или `None`, если соответствующего условия нет. `style.to_order_type()` возвращает тип заявки.
 
-При исполнении на следующем баре заявка из `handle_data` исполняется на следующем баре, а `handle_data` видит портфель, в котором уже учтены прошлые исполнения. Исполнение на том же баре идёт по закрытию бара, на котором принято решение, — по цене, которой рынок ещё не показал.
+  В `ziplime.finance.execution` функция `asymmetric_round_price(price, prefer_round_down, tick_size, diff=0.95)` сдвигает порог округления. При покупке лимит округляется преимущественно вниз, а стоп вверх. При продаже направления меняются местами. `check_stoplimit_prices(price, label)` проверяет конечность и неотрицательность цены. В `label` передайте `"limit"` или `"stop"` для сообщения об ошибке.
+</Accordion>
 
-Цена исполнения — одно поле бара: по умолчанию `close`, либо `open`, `high`, `low` (`--fill-price` / `price_used_in_order_execution`). На баре без объёма исполнения нет, а модель проскальзывания ограничивает исполнение долей объёма бара, поэтому крупная заявка может исполняться несколько баров.
+## Ребалансировка {#rebalance}
 
-## Целевые заявки и открытые заявки
+`await context.rebalance(weights, style=None, exchange_name=None)`
 
-Целевые функции считают от текущей позиции и **не** учитывают ещё не исполненные заявки. Два целевых вызова до исполнения дают лишний объём:
+Передайте словарь из листингов и целевых весов. Метод отправляет заявки и возвращает `None`. По умолчанию используется `MarketOrder()`. Сумма весов не нормируется.
 
 ```python
-await context.order_target_percent(asset, 0.5, style=MarketOrder())
-await context.order_target_percent(asset, 0.5, style=MarketOrder())   # 100%, а не 50%
+async def initialize(context):
+    context.sber, context.gazp = await context.symbols("SBER@MISX", "GAZP@MISX")
+
+
+async def handle_data(context, data):
+    if context.is_month_start() and not context.get_open_orders():
+        await context.rebalance({context.sber: 0.4, context.gazp: 0.3})
 ```
 
-Проверяйте открытые заявки или используйте `context.rebalance`:
+Этот пример рассчитан на дневные бары. При внутридневном запуске задайте [расписание](/language/strategy-language/scheduling-and-controls).
+
+1. Движок разрешает непрерывные фьючерсы в текущие контракты.
+2. Добавляет нулевую цель для каждой удерживаемой позиции, отсутствующей в словаре. **Пустой словарь `{}` означает закрытие всех доступных позиций.** Проверяйте, почему отбор вернул пустой список.
+3. Отбрасывает листинги с `data.can_trade=False`, включая закрытые площадки. Они остаются в портфеле.
+4. Для фьючерсов рассчитывает целое число контрактов по номиналу и пропускает отсутствующую или неположительную цену. Для остальных ненулевых целей вызывает `order_target_percent`.
+
+## Поиск и отмена {#cancel}
+
+Отменяйте только активные заявки. После отмены сверьте статус и уже исполненное количество в [отчёте](/language/writing-strategies/live-trading#status).
+
+| Вызов | Результат |
+| --- | --- |
+| `context.get_open_orders(asset=None)` | Без аргумента — словарь `{листинг: [Order, ...]}` по всем исполнителям. С листингом — список, в том числе пустой |
+| `context.get_order(order_id, exchange_name)` | Объект `Order` или `None` |
+| `await context.cancel_order(order_id, exchange_name, relay_status=True)` | Отменяет открытую заявку. Для неизвестной или уже закрытой ничего не делает. При `relay_status=False` убирает уведомление из очереди обновлений |
+| `await context.cancel_all_orders_for_asset(asset, exchange_name, warn=False, relay_status=True)` | Отменяет все открытые заявки по листингу у указанного исполнителя. `warn=True` включает сообщения о неисполненных остатках |
 
 ```python
-if not context.get_open_orders(asset):
-    await context.order_target_percent(asset, 0.5, style=MarketOrder())
+for order in context.get_open_orders(asset):
+    if order.open and order.limit is not None:
+        await context.cancel_order(order.id, order.exchange_name)
 ```
 
-## Что вызывает ошибку
+Для поиска используйте `order.id` и `order.exchange_name`. `exchange_order_id` — отдельный идентификатор исполнителя. Методы `context.hold_order(order_id, reason="")` и `context.reject_order(order_id, reason="")` служебные. В 2.12.0 они вызывают поиск без обязательного `exchange_name` и несовместимы со стандартным `InMemoryBlotter`.
 
-- Заявка по `ContinuousFuture` — заявляйте `await data.current_contract(cf)`.
-- Заявка по `FuturesContract` из `context.future_symbol` — заявляйте листинг из `futures_symbol`, `futures_chain` или `front_contract`.
-- Заявка по листингу, рынок которого закрыт, — ошибка называет календарь листинга и календарь симуляции.
-- Заявка, которую отклоняет [торговое ограничение](/language/strategy-language/scheduling-and-controls), при значении по умолчанию `on_error="fail"`.
+## Поля Order {#order-fields}
+
+| Поля | Смысл |
+| --- | --- |
+| `asset`, `exchange_name`, `trading_account_id` | Листинг, исполнитель и счёт |
+| `amount`, `filled`, `open_amount` | Исходное количество, исполненное количество и остаток с учётом знака |
+| `status`, `open`, `reason` | Статус `OPEN`, `FILLED`, `CANCELLED`, `REJECTED` или `HELD`, признак активности и причина изменения |
+| `execution_style`, `limit`, `stop`, `limit_reached`, `stop_reached`, `triggered` | Стиль, цены и состояние условий |
+| `created`, `dt`, `commission` | Создание, последнее обновление и накопленная комиссия |
+| `submitted_valuations` | Оценки при отправке, если включён инвестиционный учёт |
+
+`order.get_order_type()` возвращает битовую маску направления и условий. `order.check_order_triggers(current_price)` вычисляет три признака — достижение стопа, достижение лимита и переход стоп-лимитной заявки в лимитную. Движок применяет их через `order.check_triggers(price, dt)` и при дроблении корректирует количество и цены через `order.handle_split(ratio)`.
+
+Методы `order.cancel()`, `order.reject(reason="")` и `order.hold(reason="")` меняют состояние самого объекта. Для отмены через исполнителя используйте `await context.cancel_order(order.id, order.exchange_name)`.
+
+## Момент исполнения {#execution}
+
+Откройте один бэктест и сопоставьте время решения, дату заявки и фактическое время сделки. В `analyze` их можно связать через `order.id` и `fill.order_id`. Если заявка исполнялась по частям, у неё будет несколько сделок.
+
+При исполнении на следующем баре движок сначала обрабатывает предыдущие заявки и обновляет портфель, затем вызывает стратегию. При исполнении на том же баре порядок обратный. Если сигнал использует закрытие и сделка проходит по этому же закрытию, симуляция может завысить результат.
+
+При нулевом объёме стандартная модель не исполняет заявку. Ограничение доли объёма может растянуть исполнение на несколько баров. Подробнее об [издержках](/language/writing-strategies/costs-and-commissions).
