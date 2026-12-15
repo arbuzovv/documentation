@@ -1,0 +1,387 @@
+/* На главной заголовок входит в обложку. Оставляем h1 Mintlify для чтения с экрана. */
+#content-container:has(.zl-hero) { max-width: none; }
+
+#content-area:has(.zl-hero) #header {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+#content:has(.zl-hero) {
+  margin-top: 0;
+  --zl-ink: #211d38;
+  --zl-muted: #5b5970;
+  --zl-card: #fff;
+  --zl-soft: #f8f8fd;
+  --zl-line: #e3e2ee;
+  --zl-accent: #5944ce;
+  --zl-tint: #f1efff;
+  --zl-gold: #d18414;
+  --zl-gap: 14px;
+}
+
+.dark #content:has(.zl-hero) {
+  --zl-ink: #f5f4ff;
+  --zl-muted: #b6b3c9;
+  --zl-card: #16151f;
+  --zl-soft: #101016;
+  --zl-line: #30303e;
+  --zl-accent: #b3a6ff;
+  --zl-tint: #241e43;
+  --zl-gold: #ffbd55;
+}
+
+.zl-home {
+  container-type: inline-size;
+  color: var(--zl-ink);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+#content .zl-home a {
+  color: inherit;
+  text-decoration: none;
+  border: 0;
+  font-weight: 500;
+}
+
+#content .zl-home a:hover { color: var(--zl-accent); }
+.zl-home :is(a, button):focus-visible,
+.zl-plot:has(:focus-visible) {
+  outline: 2px solid var(--zl-accent);
+  outline-offset: 3px;
+}
+
+.zl-home :is(p, ol, li) { margin: 0; padding: 0; }
+.zl-home .icon { background-color: currentColor; }
+.zl-home [hidden] { display: none; }
+.zl-home .zl-name { font-weight: 650; color: var(--zl-ink); }
+
+/* Обложка и график сигналов */
+.zl-hero {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  align-items: center;
+  gap: 4cqw;
+  padding: clamp(20px, 4cqw, 44px);
+  border-radius: 22px;
+  border: 1px solid var(--zl-line);
+  background:
+    radial-gradient(circle at 86% 24%, color-mix(in srgb, var(--zl-accent) 9%, transparent), transparent 50%),
+    linear-gradient(128deg, var(--zl-soft), var(--zl-tint));
+}
+
+.zl-eyebrow, .zl-search, .zl-actions, .zl-shortcuts, .zl-chart-head,
+.zl-chart-foot, .zl-choices a > span:first-child, .zl-result {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.zl-eyebrow {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--zl-accent);
+  text-transform: uppercase;
+  letter-spacing: .09em;
+}
+
+.zl-title {
+  font-size: clamp(30px, 4.5cqw, 52px);
+  font-weight: 720;
+  line-height: 1.15;
+  letter-spacing: -.046em;
+  margin: 14px 0 12px;
+}
+
+.zl-title span { color: var(--zl-accent); }
+.zl-intro p { color: var(--zl-muted); font-size: 16px; line-height: 1.55; }
+.zl-actions { flex-wrap: wrap; margin: 22px 0 0; }
+
+#content .zl-actions a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 16px;
+  min-height: 42px;
+  border-radius: 10px;
+  background: var(--zl-card);
+  border: 1px solid var(--zl-line);
+}
+
+#content .zl-actions a:first-child {
+  background: #654fe0;
+  color: white;
+  border-color: transparent;
+}
+
+#content .zl-actions a:first-child:hover { background: #5641cc; }
+.zl-actions a span { font-size: 17px; }
+.zl-home:has(.zl-hero) { position: relative; z-index: 1; }
+.zl-intro { min-width: 0; }
+.zl-search {
+  position: relative;
+  z-index: 1;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--zl-line);
+  margin-top: 16px;
+  background: var(--zl-card);
+  color: var(--zl-muted);
+}
+
+.zl-search input {
+  background: transparent;
+  color: var(--zl-ink);
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  padding: 11px 0;
+  outline: none;
+  border: 0;
+}
+.zl-search input::placeholder { color: var(--zl-muted); }
+.zl-search:hover, .zl-search:focus-within { border-color: var(--zl-accent); }
+.zl-matches {
+  position: absolute;
+  top: calc(100% + 6px);
+  inset-inline: 0;
+  padding: 5px;
+  border: 1px solid var(--zl-line);
+  border-radius: 12px;
+  background: var(--zl-card);
+  box-shadow: 0 10px 30px #17133e26;
+}
+#content .zl-matches a {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  border-radius: 7px;
+  padding: 10px;
+  color: var(--zl-ink);
+  overflow-wrap: anywhere;
+}
+.zl-matches small { color: var(--zl-muted); text-align: right; }
+.zl-matches a[aria-selected="true"] { background: var(--zl-tint); }
+
+.zl-chart {
+  padding: clamp(14px, 2cqw, 24px);
+  min-width: 0;
+  background: var(--zl-card);
+  border: 1px solid var(--zl-line);
+  border-radius: 15px;
+  font-size: 12px;
+  color: var(--zl-muted);
+  box-shadow: 0 8px 25px -12px #49367f33;
+  font-variant-numeric: tabular-nums;
+}
+
+.zl-chart-head, .zl-chart-foot, .zl-result,
+.zl-choices a > span:first-child { justify-content: space-between; }
+.zl-chart-head { flex-wrap: wrap; row-gap: 3px; }
+.zl-chart-head strong { font-size: 14px; color: var(--zl-ink); }
+
+.zl-plot {
+  position: relative;
+  height: clamp(105px, 13cqw, 155px);
+  margin: 12px 0;
+  color: var(--zl-accent);
+}
+
+.zl-plot svg, .zl-plot input { width: 100%; height: 100%; }
+.zl-plot input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: crosshair;
+  margin: 0;
+}
+
+.zl-values {
+  display: flex;
+  gap: 6px;
+  justify-content: space-between;
+}
+
+.zl-values strong {
+  display: block;
+  margin-top: 2px;
+  color: var(--zl-ink);
+  font-size: 15px;
+}
+
+.zl-values span:not(:last-child)::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--zl-accent);
+}
+
+.zl-values span:nth-child(2)::before { background: var(--zl-gold); }
+.zl-chart-foot {
+  border-top: 1px solid var(--zl-line);
+  margin-top: 14px;
+  padding-top: 12px;
+  flex-wrap: wrap;
+}
+
+#content .zl-chart-foot a, #content .zl-result a {
+  color: var(--zl-accent);
+  font-weight: 600;
+}
+
+.zl-shortcuts { flex-wrap: wrap; margin-top: 18px; font-size: 13px; }
+#content .zl-shortcuts a {
+  background: var(--zl-soft);
+  border: 1px solid var(--zl-line);
+  padding: 6px 11px;
+  border-radius: 99px;
+}
+
+/* Задачи и связанные с ними шаги */
+.zl-choices, .zl-catalog, .zl-plan ol {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--zl-gap);
+}
+
+#content .zl-choices a, .zl-plan, .zl-catalog > div {
+  border: 1px solid var(--zl-line);
+  border-radius: 14px;
+  padding: clamp(16px, 2cqw, 22px);
+  background: var(--zl-card);
+}
+
+#content .zl-choices a {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  scroll-margin-top: 145px;
+  color: var(--zl-muted);
+  font-weight: 400;
+  transition: background-color .15s, border-color .15s;
+}
+
+#content .zl-choices a:is(:hover, [aria-selected="true"]) { border-color: var(--zl-accent); }
+#content .zl-choices a[aria-selected="true"] { background: var(--zl-tint); }
+.zl-choices a[aria-selected="true"] .zl-name, .zl-choices .icon { color: var(--zl-accent); }
+.zl-choices a > span:first-child { font-size: 12px; margin-bottom: 8px; }
+.zl-choices .zl-name { font-size: 17px; line-height: 1.35; }
+
+.zl-plan {
+  margin-top: var(--zl-gap);
+  padding: var(--zl-gap);
+  background: var(--zl-soft);
+}
+
+.zl-plan ol {
+  list-style: none;
+  counter-reset: step;
+}
+
+.zl-plan ol:has(li:nth-child(4)) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+.zl-plan li {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--zl-card);
+  border: 1px solid var(--zl-line);
+  border-radius: 10px;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+
+.zl-plan li::before {
+  counter-increment: step;
+  content: "Шаг " counter(step);
+  color: var(--zl-accent);
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 9px;
+}
+
+.zl-plan .zl-name { font-size: 15px; }
+.zl-plan p { margin: 6px 0 16px; color: var(--zl-muted); flex-grow: 1; }
+#content .zl-plan li a {
+  border-top: 1px solid var(--zl-line);
+  padding: 8px 0;
+  font-size: 13px;
+}
+.zl-plan li a:last-child { padding-bottom: 0; }
+.zl-result { padding: 14px 4px 2px; font-size: 13px; }
+.zl-result a { flex-shrink: 0; }
+
+.zl-catalog > div { display: grid; align-content: start; gap: 10px; color: var(--zl-muted); }
+#content .zl-catalog a:first-child {
+  font-size: 16px;
+  font-weight: 650;
+  color: var(--zl-ink);
+  margin-bottom: 4px;
+}
+.zl-catalog a:first-child::after { content: " →"; color: var(--zl-accent); }
+#content .zl-home :is(.zl-chart-foot, .zl-result) a:hover,
+#content .zl-catalog a:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* Контент меняет ширину при появлении боковой навигации. */
+@container (width < 840px) {
+  .zl-hero { gap: 18px; padding: 22px; grid-template-columns: 1fr 1fr; }
+  .zl-actions { font-size: 13px; gap: 6px; }
+  #content .zl-actions a { padding-inline: 10px; gap: 5px; }
+  .zl-intro p { font-size: 14px; }
+  .zl-choices .zl-name { font-size: 16px; }
+  .zl-plan ol:has(li:nth-child(4)) { grid-template-columns: 1fr 1fr; }
+}
+
+@container (width < 715px) {
+  .zl-hero { grid-template-columns: 1fr; }
+  .zl-title { font-size: clamp(28px, 7.8cqw, 38px); }
+  .zl-plot { height: 120px; }
+  .zl-actions { margin-top: 16px; }
+  .zl-choices .zl-desc { display: none; }
+  .zl-shortcuts .zl-name, .zl-matches small { display: none; }
+  .zl-catalog { grid-template-columns: 1fr 1fr; }
+  .zl-result { flex-wrap: wrap; }
+  .zl-plan ol { grid-template-columns: 1fr; }
+}
+
+@container (width < 515px) {
+  .zl-hero { padding: 14px; border-radius: 15px; }
+  .zl-chart { padding: 12px; font-size: 11px; }
+  .zl-values strong, .zl-chart-head strong { font-size: 13px; }
+  .zl-search input { font-size: 16px; }
+  .zl-shortcuts { gap: 6px; font-size: 12px; }
+  .zl-choices, .zl-catalog, .zl-plan ol:has(li:nth-child(4)) { grid-template-columns: 1fr; }
+  .zl-choices { gap: 8px; }
+  #content .zl-choices a {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    padding: 14px;
+  }
+  .zl-choices .zl-name { font-size: 14px; }
+  .zl-choices a > span:first-child { margin: 0; gap: 0; font-size: 0; }
+}
+
+@media (width < 64rem) {
+  #content .zl-choices a { scroll-margin-top: 190px; }
+}
+
+@container (width < 515px) {
+  #content .zl-choices a:nth-child(2) { scroll-margin-top: 247px; }
+  #content .zl-choices a:nth-child(3) { scroll-margin-top: 304px; }
+}
+
+@container (width < 365px) {
+  .zl-actions { display: grid; }
+  .zl-values { font-size: 10px; }
+  .zl-values strong { font-size: 12px; }
+  .zl-values span:not(:last-child)::before { width: 6px; height: 6px; margin-right: 3px; }
+}
