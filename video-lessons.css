@@ -1,0 +1,151 @@
+/* Палитра общая с главной страницей справочника. */
+.zl-course {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(285px, 32%);
+  gap: 26px;
+  color: var(--zl-ink);
+  font-size: 15px;
+  line-height: 1.55;
+  scroll-margin-top: 145px;
+}
+
+#content .zl-course a {
+  color: var(--zl-accent);
+  text-decoration: none;
+  font-weight: 500;
+  border: 0;
+}
+
+#content .zl-current a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.zl-course :is(video, a):focus-visible {
+  outline: 2px solid var(--zl-accent);
+  outline-offset: 2px;
+}
+
+.zl-viewer video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 8 / 5;
+  object-fit: contain;
+  background: #0b0a10;
+  border-radius: 14px;
+}
+
+.zl-lesson-info, .zl-lesson-nav, .zl-playlist-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.zl-lesson-info {
+  margin: 20px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--zl-muted);
+}
+
+.zl-current h2 {
+  font-size: clamp(20px, 2.5cqw, 26px);
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -.025em;
+  margin: 0;
+}
+
+.zl-current p { margin: 10px 0; color: var(--zl-muted); }
+.zl-lesson-nav {
+  border-top: 1px solid var(--zl-line);
+  margin-top: 18px;
+  padding-top: 16px;
+  font-size: 14px;
+}
+
+#content .zl-lesson-nav a {
+  padding: 10px 15px;
+  border-radius: 9px;
+  background: var(--zl-soft);
+}
+
+#content .zl-lesson-nav .zl-next {
+  margin-left: auto;
+  color: white;
+  background: #654fe0;
+}
+
+#content .zl-lesson-nav a:hover { background: var(--zl-tint); }
+#content .zl-lesson-nav .zl-next:hover { background: #5641cc; }
+
+.zl-playlist {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--zl-line);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--zl-card);
+}
+
+.zl-playlist-title {
+  padding: 15px 17px;
+  border-bottom: 1px solid var(--zl-line);
+  background: var(--zl-soft);
+}
+
+.zl-playlist-title span, .zl-duration {
+  color: var(--zl-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.zl-playlist ol {
+  position: relative;
+  height: 0;
+  flex: 1;
+  padding: 6px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.zl-playlist :is(ol, li) { margin: 0; list-style: none; }
+#content .zl-playlist a {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 26px 1fr auto;
+  gap: 10px;
+  font-size: 14px;
+  line-height: 1.4;
+  border-radius: 9px;
+  padding: 10px 9px;
+  color: var(--zl-ink);
+}
+
+.zl-lesson-number {
+  border-radius: 50%;
+  text-align: center;
+  line-height: 26px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--zl-soft);
+  color: var(--zl-muted);
+}
+
+#content .zl-playlist a:hover { background: var(--zl-soft); }
+#content .zl-playlist a[aria-current] {
+  color: var(--zl-accent);
+  background: var(--zl-tint);
+  font-weight: 600;
+}
+
+.zl-playlist a[aria-current] .zl-lesson-number { background: #654fe0; color: white; }
+
+@container (width < 800px) {
+  .zl-course { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  .zl-playlist ol { flex: none; height: auto; }
+  .zl-lesson-nav { font-size: 13px; }
+  #content .zl-lesson-nav a { padding-inline: 12px; }
+}

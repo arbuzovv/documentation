@@ -1,5 +1,5 @@
 /* На главной заголовок входит в обложку. Оставляем h1 Mintlify для чтения с экрана. */
-#content-container:has(.zl-hero) { max-width: none; }
+#content-container:has(.zl-hero, .zl-course) { max-width: none; }
 
 #content-area:has(.zl-hero) #header {
   position: absolute;
@@ -9,8 +9,9 @@
   clip-path: inset(50%);
 }
 
-#content:has(.zl-hero) {
-  margin-top: 0;
+#content:has(.zl-hero) { margin-top: 0; }
+
+#content:has(.zl-hero, .zl-course) {
   --zl-ink: #211d38;
   --zl-muted: #5b5970;
   --zl-card: #fff;
@@ -22,7 +23,7 @@
   --zl-gap: 14px;
 }
 
-.dark #content:has(.zl-hero) {
+.dark #content:has(.zl-hero, .zl-course) {
   --zl-ink: #f5f4ff;
   --zl-muted: #b6b3c9;
   --zl-card: #16151f;
@@ -167,6 +168,32 @@
 }
 .zl-matches small { color: var(--zl-muted); text-align: right; }
 .zl-matches a[aria-selected="true"] { background: var(--zl-tint); }
+
+#content a.zl-video-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--zl-accent) 20%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--zl-accent) 6%, transparent);
+  color: var(--zl-accent);
+}
+
+#content .zl-video-link:hover { border-color: var(--zl-accent); }
+.zl-play-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 36px;
+  height: 36px;
+  padding-left: 2px;
+  border-radius: 50%;
+  background: #654fe0;
+  color: white;
+}
+.zl-video-topic { display: block; font-size: 13px; font-weight: 400; color: var(--zl-muted); text-wrap: balance; }
+.zl-video-link > span:last-child { margin-left: auto; font-size: 20px; }
 
 .zl-chart {
   padding: clamp(14px, 2cqw, 24px);
@@ -380,8 +407,14 @@
 }
 
 @container (width < 365px) {
+  #content a.zl-video-link { gap: 8px; padding: 10px; }
+  .zl-video-link > span:last-child { display: none; }
   .zl-actions { display: grid; }
   .zl-values { font-size: 10px; }
   .zl-values strong { font-size: 12px; }
   .zl-values span:not(:last-child)::before { width: 6px; height: 6px; margin-right: 3px; }
+}
+
+@container (width < 300px) {
+  .zl-video-link .zl-name { font-size: 13px; }
 }

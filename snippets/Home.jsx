@@ -11,7 +11,7 @@ export const DocsSearch = () => {
       if (!links.has(href)) links.set(href, new Set())
       links.get(href).add(name)
     }
-    const selector = ".zl-shortcuts a, .zl-plan a, .zl-catalog a, .zl-chart-foot a, #content > p a"
+    const selector = ".zl-shortcuts a, .zl-plan a, .zl-catalog a, .zl-chart-foot a, #content > :is(p, span) a"
     for (const link of document.querySelectorAll(selector)) {
       const href = link.getAttribute("href")
       if (href?.startsWith("/")) add(href, link.textContent.replace(" →", "").trim())

@@ -118,6 +118,7 @@
           {
             "group": "Интерфейс платформы",
             "pages": [
+              "guide/video-lessons",
               {
                 "group": "16. О платформе",
                 "root": "guide/getting-started/overview",
@@ -172,7 +173,7 @@
       {
         "label": "Обучение",
         "icon": "graduation-cap",
-        "href": "/guide/getting-started/how-it-works"
+        "href": "/guide/video-lessons"
       },
       {
         "label": "Связаться с нами",
