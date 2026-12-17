@@ -5,6 +5,7 @@
 # Draft content
 drafts/
 *.draft.mdx
+video-lessons.md
 
 # Developer tooling outside the platform user guide
 development.mdx
